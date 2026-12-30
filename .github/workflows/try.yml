@@ -1,0 +1,99 @@
+# Tries a change on GitHub's computers. This branch is for trying and goes away again.
+name: try
+on: { push: { branches: [try-real] } }
+permissions: { contents: read }
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: A="sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20"; $A update -q && $A install -yq clang lld openjdk-17-jdk-headless e2fsprogs zip > /dev/null; rustup target add x86_64-pc-windows-gnu && pip install --quiet --require-hashes -r tools/dev/zig.txt
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: android
+        with:
+          path: |
+            image
+            ~/tinydroid-tools
+          key: android-${{ hashFiles('tools/mkimage.py', 'tools/dev/sysroot.py', 'tools/dev/setup.sh', 'tools/dev/fdroid.sh', 'tools/start.used') }}
+      - if: steps.android.outputs.cache-hit != 'true'
+        run: bash tools/dev/setup.sh -y
+      - run: bash tools/dev/java.sh
+      - run: cargo test --profile quick -p tinydroid
+      - run: |
+          mkdir out up; bash tools/dist-win.sh image $PWD/out/tinydroid.zip > dist.log 2>&1 || { tail -60 dist.log; exit 1; }
+          grep -A9 '^warning' dist.log || true; ls -la out; unzip -p out/tinydroid.zip 'tinydroid-windows/tinydroid-v*.exe' > up/tinydroid.exe; cp out/*-check.zip up/check.zip; ls -la up
+      - uses: actions/upload-artifact@v7
+        with: { name: program, path: up, retention-days: 1 }
+      - name: what people get does not start here
+        run: |
+          cargo build --release -p tinydroid --no-default-features; r=0; timeout 60 target/release/tinydroid --sys image --data /tmp/d --serve 0 || r=$?; echo "code $r"; [ $r = 3 ]
+  machines:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: |
+          rustup target add x86_64-unknown-linux-musl; cat > judge.rs <<X
+          #[path = "$PWD/host/src/real.rs"] mod real;
+          mod os { #[path = "$PWD/host/src/unix/real.rs"] pub mod real; }
+          fn main() { let t = std::time::Instant::now(); let r = real::not(false); let us = t.elapsed().as_micros(); let w = std::env::args().skip(1).collect::<Vec<_>>().join(" "); println!("---- {w}: {} ({us} us); the machine alone: {:?}", r.map_or("A COMPUTER".into(), |e| format!("no, {e}")), real::guest()); }
+          X
+          rustc --edition 2021 -O --target x86_64-unknown-linux-musl -o judge judge.rs 2>&1 | grep -E '^error' -A9; file judge; cp judge up-judge
+      - uses: actions/upload-artifact@v7
+        with: { name: judge, path: judge, retention-days: 1 }
+      - run: |
+          ./judge "GitHub's Linux"; docker pull -q alpine:3 > /dev/null; j="-v $PWD/judge:/judge:ro alpine:3 /judge"
+          docker run --rm $j Docker; docker run --rm --privileged --pid=host --cgroupns=host -v /dev:/dev $j Docker that shares everything
+          podman run --rm -v $PWD/judge:/judge:ro docker.io/library/alpine:3 /judge Podman 2> /dev/null; podman run --rm --pid=host --cgroupns=host -v $PWD/judge:/judge:ro docker.io/library/alpine:3 /judge Podman that shares numbers 2> /dev/null
+          curl -fsSL -o runsc https://storage.googleapis.com/gvisor/releases/release/latest/x86_64/runsc; chmod +x runsc; sudo ./runsc --network=none --ignore-cgroups do "$PWD/judge" gVisor 2>&1 | tail -3
+          sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0; unshare -Urpf ./judge processes of its own; unshare -UrC ./judge groups of its own; unshare -Urnm ./judge a network and mounts of its own; sudo systemd-run -q --pipe --wait -p PrivatePIDs=yes $PWD/judge a service apart || true
+      - run: |
+          sudo apt-get update -q > /dev/null; sudo apt-get install -yq qemu-system-x86 cpio > /dev/null 2>&1
+          sudo chmod 666 /dev/kvm; sudo cp /boot/vmlinuz-$(uname -r) kernel; sudo chmod 644 kernel; mkdir -p r/proc r/sys r/dev; sudo mknod r/dev/console c 5 1; cat > init.rs <<'X'
+          extern "C" { fn mount(a: *const i8, b: *const i8, c: *const i8, f: u64, d: *const i8) -> i32; fn reboot(c: i32) -> i32; fn sync(); }
+          fn main() { unsafe { mount(c"proc".as_ptr(), c"/proc".as_ptr(), c"proc".as_ptr(), 0, std::ptr::null()); mount(c"sysfs".as_ptr(), c"/sys".as_ptr(), c"sysfs".as_ptr(), 0, std::ptr::null()); } let l = std::fs::read_to_string("/proc/cmdline").unwrap_or_default(); let _ = std::process::Command::new("/judge").arg(l.split("what=").nth(1).unwrap_or("").split(' ').next().unwrap_or("")).status(); std::thread::sleep(std::time::Duration::from_millis(300)); unsafe { sync(); reboot(0x4321fedcu32 as i32); } }
+          X
+          rustc --edition 2021 -O --target x86_64-unknown-linux-musl -o r/init init.rs && cp judge r/judge; (cd r && sudo find . | sudo cpio -o -H newc 2> /dev/null) | gzip > initrd
+          vm() { local n=$1; shift; timeout 100 qemu-system-x86_64 -m 512 -nographic -no-reboot -kernel kernel -initrd initrd -append "console=ttyS0 quiet what=$n" "$@" < /dev/null 2>&1 | tr -d '\r' | grep -a -o -e '---- .*'; }
+          vm KVM -accel kvm -cpu host; vm KVM-that-does-not-say-so -accel kvm -cpu host,-hypervisor,kvm=off -machine q35; vm KVM-that-says-it-is-Windows-own -accel kvm -cpu host,hv-passthrough; vm KVM-with-other-names -accel kvm -cpu host,-hypervisor,kvm=off -smbios type=1,manufacturer=LENOVO,product=20FN; vm QEMU-alone -accel tcg -cpu max; vm without-a-bus -accel kvm -cpu host,-hypervisor,kvm=off -machine microvm
+  wsl:
+    needs: machines
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@v8
+        with: { name: judge }
+      - run: |
+          curl.exe -fsSL -o root.tar.gz https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/x86_64/alpine-minirootfs-3.22.0-x86_64.tar.gz
+          wsl --import two C:\two root.tar.gz --version 2; wsl -d two --cd "$PWD" sh -c "cp judge /judge; chmod +x /judge; /judge WSL 2"
+          wsl --import one C:\one root.tar.gz --version 1; wsl -d one --cd "$PWD" sh -c "cp judge /judge; chmod +x /judge; /judge WSL 1"
+  windows:
+    needs: package
+    strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-2022, windows-11-arm] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+    steps:
+      - uses: actions/download-artifact@v8
+        with: { name: program }
+      - run: |
+          gh release download v0.11.5 -p "tinydroid-v0.11.5.zip"; tar -xf tinydroid-v0.11.5.zip; Remove-Item tinydroid-windows\*.exe; Copy-Item tinydroid.exe tinydroid-windows\tinydroid.exe; tar -xf check.zip -C tinydroid-windows; Get-ChildItem tinydroid-windows
+      - name: it does not start, and says why
+        run: |
+          cd tinydroid-windows
+          foreach ($a in @(@('--serve','0'), @('--data','--check','--serve','0'), @('--script','say in'))) { $p = Start-Process -PassThru -FilePath .\tinydroid.exe -ArgumentList $a -RedirectStandardError e.txt -RedirectStandardOutput o.txt; $null = $p.Handle; if (!$p.WaitForExit(60000)) { $p.Kill(); 'IT RUNS' } else { "$a -> code $($p.ExitCode)" }; Get-Content e.txt, o.txt }
+          Get-ChildItem | Select-Object Name
+      - name: with a window
+        run: |
+          cd tinydroid-windows; $p = Start-Process -PassThru -FilePath .\tinydroid.exe; $null = $p.Handle; Start-Sleep 6
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height; $g = [System.Drawing.Graphics]::FromImage($i); $g.CopyFromScreen(0, 0, 0, 0, $i.Size); $i.Save("$PWD\..\window.png")
+          $p.Refresh(); "window: '$($p.MainWindowTitle)', has ended: $($p.HasExited)"; if (!$p.HasExited) { $null = $p.CloseMainWindow(); if (!$p.WaitForExit(5000)) { $p.Kill() } }; "code $($p.ExitCode)"
+      - uses: actions/upload-artifact@v7
+        with: { name: "window-${{ matrix.os }}", path: window.png, retention-days: 1 }
+      - name: the self-check does run
+        run: |
+          $p = Start-Process -PassThru -FilePath "tinydroid-windows\tinydroid.exe" -ArgumentList '--check'; $null = $p.Handle
+          if (!$p.WaitForExit(900000)) { $p.Kill(); $p.WaitForExit(); 'It has not come to its end.' }
+          Get-Content tinydroid-windows\storage\check.txt -Encoding UTF8 -ErrorAction SilentlyContinue
+          exit $p.ExitCode
