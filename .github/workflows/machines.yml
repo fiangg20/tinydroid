@@ -1,0 +1,45 @@
+# Tries a change on GitHub's computers. This branch is for trying and goes away again.
+name: machines
+on: { push: { branches: [try-machines] } }
+permissions: { contents: read }
+jobs:
+  machines:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: |
+          rustup target add x86_64-unknown-linux-musl; cat > judge.rs <<X
+          #[path = "$PWD/host/src/real.rs"] mod real;
+          mod os { #[path = "$PWD/host/src/unix/real.rs"] pub mod real; }
+          fn main() { let t = std::time::Instant::now(); let r = real::not(false); let us = t.elapsed().as_micros(); let w = std::env::args().skip(1).collect::<Vec<_>>().join(" "); println!("---- {w}: {} ({us} us); the machine alone: {:?}", r.map_or("A COMPUTER".into(), |e| format!("no, {e}")), real::guest()); }
+          X
+          rustc --edition 2021 -O --target x86_64-unknown-linux-musl -o judge judge.rs 2> rustc.log || { cat rustc.log; exit 1; }; file judge
+      - uses: actions/upload-artifact@v7
+        with: { name: judge, path: judge, retention-days: 1 }
+      - run: |
+          ./judge "GitHub's Linux"; docker pull -q alpine:3 > /dev/null; j="-v $PWD/judge:/judge:ro alpine:3 /judge"
+          docker run --rm $j Docker; docker run --rm --privileged --pid=host --cgroupns=host -v /dev:/dev $j Docker that shares everything
+          podman run --rm -v $PWD/judge:/judge:ro docker.io/library/alpine:3 /judge Podman 2> /dev/null; podman run --rm --pid=host --cgroupns=host -v $PWD/judge:/judge:ro docker.io/library/alpine:3 /judge Podman that shares numbers 2> /dev/null
+          curl -fsSL -o runsc https://storage.googleapis.com/gvisor/releases/release/latest/x86_64/runsc; chmod +x runsc; sudo ./runsc --network=none --ignore-cgroups do "$PWD/judge" gVisor 2>&1 | tail -3
+          sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0; unshare -Urpf ./judge processes of its own; unshare -UrC ./judge groups of its own; unshare -Urnm ./judge a network and mounts of its own; sudo systemd-run -q --pipe --wait -p PrivatePIDs=yes $PWD/judge a service apart || true
+      - run: |
+          sudo apt-get update -q > /dev/null; sudo apt-get install -yq qemu-system-x86 cpio > /dev/null 2>&1
+          sudo chmod 666 /dev/kvm; sudo cp /boot/vmlinuz-$(uname -r) kernel; sudo chmod 644 kernel; mkdir -p r/proc r/sys r/dev; sudo mknod r/dev/console c 5 1; cat > init.rs <<'X'
+          extern "C" { fn mount(a: *const i8, b: *const i8, c: *const i8, f: u64, d: *const i8) -> i32; fn reboot(c: i32) -> i32; fn sync(); }
+          fn main() { unsafe { mount(c"proc".as_ptr(), c"/proc".as_ptr(), c"proc".as_ptr(), 0, std::ptr::null()); mount(c"sysfs".as_ptr(), c"/sys".as_ptr(), c"sysfs".as_ptr(), 0, std::ptr::null()); } let l = std::fs::read_to_string("/proc/cmdline").unwrap_or_default(); let _ = std::process::Command::new("/judge").arg(l.split("what=").nth(1).unwrap_or("").split(' ').next().unwrap_or("")).status(); std::thread::sleep(std::time::Duration::from_millis(300)); unsafe { sync(); reboot(0x4321fedcu32 as i32); } }
+          X
+          rustc --edition 2021 -O --target x86_64-unknown-linux-musl -o r/init init.rs && cp judge r/judge; (cd r && sudo find . | sudo cpio -o -H newc 2> /dev/null) | gzip > initrd
+          vm() { local n=$1; shift; timeout 100 qemu-system-x86_64 -m 512 -nographic -no-reboot -kernel kernel -initrd initrd -append "console=ttyS0 quiet what=$n" "$@" < /dev/null 2>&1 | tr -d '\r' | grep -a -o -e '---- .*'; }
+          vm KVM -accel kvm -cpu host; vm KVM-that-does-not-say-so -accel kvm -cpu host,-hypervisor,kvm=off -machine q35; vm KVM-that-says-it-is-Windows-own -accel kvm -cpu host,hv-passthrough; vm KVM-with-other-names -accel kvm -cpu host,-hypervisor,kvm=off -smbios type=1,manufacturer=LENOVO,product=20FN; vm QEMU-alone -accel tcg -cpu max; vm without-a-bus -accel kvm -cpu host,-hypervisor,kvm=off -machine microvm
+  wsl:
+    needs: machines
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@v8
+        with: { name: judge }
+      - run: |
+          curl.exe -fsSL -o root.tar.gz https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/x86_64/alpine-minirootfs-3.22.0-x86_64.tar.gz
+          wsl --import two C:\two root.tar.gz --version 2; wsl -d two --cd "$PWD" sh -c "cp judge /judge; chmod +x /judge; /judge WSL 2"
+          wsl --import one C:\one root.tar.gz --version 1; wsl -d one --cd "$PWD" sh -c "cp judge /judge; chmod +x /judge; /judge WSL 1"
