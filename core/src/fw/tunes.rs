@@ -63,10 +63,10 @@ impl Tune {
     }
 }
 /// A decoder for packets that somebody else has found: what MediaCodec is for sound
-struct Packets { d: Kind, out: Vec<i16>, rate: u32, ch: u32 }
+pub(super) struct Packets { d: Kind, pub out: Vec<i16>, pub rate: u32, pub ch: u32 }
 enum Kind { Raw, Mp3(Option<mp3::Mp3>), Vorbis(vorbis::Vorbis), Flac(flac::Flac), Opus(Box<opus::Opus>), Aac(Option<super::media::Aac>) }
 impl Packets {
-    fn new(mime: &str, rate: u32, ch: u32, a: &[u8], b: &[u8]) -> Option<Packets> {
+    pub fn new(mime: &str, rate: u32, ch: u32, a: &[u8], b: &[u8]) -> Option<Packets> {
         let d = match mime {
             "audio/raw" => Kind::Raw,
             "audio/mpeg" => Kind::Mp3(None),
@@ -78,7 +78,7 @@ impl Packets {
         };
         Some(Packets { d, out: vec![], rate, ch })
     }
-    fn packet(&mut self, mut p: &[u8]) {
+    pub fn packet(&mut self, mut p: &[u8]) {
         self.out.clear();
         match &mut self.d {
             Kind::Raw => self.out.extend(p.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]))),
@@ -110,7 +110,7 @@ impl Packets {
             }
         }
     }
-    fn reset(&mut self) { self.out.clear(); match &mut self.d { Kind::Raw | Kind::Flac(_) => {} Kind::Opus(o) => o.reset(), Kind::Mp3(m) => { if let Some(m) = m { m.reset(); } } Kind::Vorbis(v) => v.reset(), Kind::Aac(d) => { if let Some(d) = d { d.reset(); } } } }
+    pub fn reset(&mut self) { self.out.clear(); match &mut self.d { Kind::Raw | Kind::Flac(_) => {} Kind::Opus(o) => o.reset(), Kind::Mp3(m) => { if let Some(m) = m { m.reset(); } } Kind::Vorbis(v) => v.reset(), Kind::Aac(d) => { if let Some(d) = d { d.reset(); } } } }
 }
 fn aac(d: &mut super::media::Aac, p: &[u8], out: &mut Vec<i16>) { let n = out.len(); out.resize(n + 4096, 0); let k = d.decode(p, &mut out[n..]); out.truncate(n + k); }
 fn packets(h: i64) -> &'static mut Packets { unsafe { &mut *(h as usize as *mut Packets) } }

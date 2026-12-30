@@ -192,6 +192,35 @@ mod tests {
     use crate::gl::{api, tex::F, Context, Surface};
     struct Mine(Box<Context>);
     impl Calls for Mine { fn call(&mut self, n: &str, i: &[i64], f: &[f32]) -> u64 { let mut a = api::A::default(); for (k, v) in i.iter().enumerate() { a.i[k] = *v as u64; } a.f[..f.len()].copy_from_slice(f); api::call(&mut self.0, api::find(n).unwrap_or_else(|| panic!("no {n}")), &a) } }
+    /// A block of one colour, the simplest thing that ASTC can say.
+    fn astc_block(c: [u8; 4]) -> [u8; 16] { let mut b = [0xff; 16]; b[0] = 0xfc; b[1] = 0xfd; for k in 0..4 { b[8 + k * 2] = c[k]; b[9 + k * 2] = c[k]; } b }
+    #[test]
+    fn astc_needs_no_card() {
+        const ONE: [u8; 4] = [32, 128, 224, 255];
+        const TWO: [u8; 4] = [200, 100, 50, 255];
+        let mut g = Mine(Box::new(Context::new(3, None)));
+        let ptr = |d: &[u8]| d.as_ptr() as usize as i64;
+        let new = |g: &mut Mine| { let (mut t, mut f) = (0u32, 0u32); g.call("glGenTextures", &[1, &mut t as *mut u32 as usize as i64], &[]); g.call("glBindTexture", &[0x0de1, t as i64], &[]); g.call("glGenFramebuffers", &[1, &mut f as *mut u32 as usize as i64], &[]); g.call("glBindFramebuffer", &[0x8d40, f as i64], &[]); t as i64 };
+        let pixel = |g: &mut Mine, t: i64, x: i64, y: i64| { let mut p = [0u8; 4]; g.call("glFramebufferTexture2D", &[0x8d40, 0x8ce0, 0x0de1, t, 0], &[]); g.call("glReadPixels", &[x, y, 1, 1, 0x1908, 0x1401, p.as_mut_ptr() as usize as i64], &[]); p };
+        // a whole picture of 8 x 8 in blocks of 4 x 4, then one block of it again
+        let all = [astc_block(ONE); 4].concat();
+        let t = new(&mut g);
+        g.call("glCompressedTexImage2D", &[0x0de1, 0, 0x93b0, 8, 8, 0, 64, ptr(&all)], &[]);
+        let part = astc_block(TWO);
+        g.call("glCompressedTexSubImage2D", &[0x0de1, 0, 4, 4, 4, 4, 0x93b0, 16, ptr(&part)], &[]);
+        assert_eq!(g.call("glGetError", &[], &[]) as u32, 0);
+        assert_eq!((pixel(&mut g, t, 0, 0), pixel(&mut g, t, 7, 3), pixel(&mut g, t, 7, 7)), (ONE, ONE, TWO));
+        // a length that does not fit the size
+        g.call("glCompressedTexImage2D", &[0x0de1, 0, 0x93b0, 8, 8, 0, 48, ptr(&all)], &[]);
+        assert_eq!(g.call("glGetError", &[], &[]) as u32, 0x0501);
+        // blocks that reach over the edge, into memory from glTexStorage2D
+        let two = [astc_block(TWO); 2].concat();
+        let t = new(&mut g);
+        g.call("glTexStorage2D", &[0x0de1, 1, 0x93b2, 7, 3], &[]);
+        g.call("glCompressedTexSubImage2D", &[0x0de1, 0, 0, 0, 7, 3, 0x93b2, 32, ptr(&two)], &[]);
+        assert_eq!(g.call("glGetError", &[], &[]) as u32, 0);
+        assert_eq!((pixel(&mut g, t, 0, 0), pixel(&mut g, t, 6, 2)), (TWO, TWO));
+    }
     #[test]
     fn pictures_stay_as_they_are() {
         let mut bad = vec![];

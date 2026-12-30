@@ -257,9 +257,9 @@ To measure yourself, build Tinydroid and run `python3 tests/perf/memory.py`, or 
 - Programs in a terminal app: Ctrl-Z does nothing, and what is left running in the background ends with the app.
 - Native code only for arm64-v8a.
 - No camera, microphone, location, sensors, Bluetooth, NFC, USB or telephone, and no app can record the screen.
-- Video: H.264 and H.265 with 8 bits. VP9, AV1 and others only if the app brings a decoder. The built-in player does not open MKV and WebM.
+- Video: H.264 and H.265 with 8 bits. VP9, AV1 and others only if the app brings a decoder. The built-in player opens MKV and WebM, and of a file from the net only once all of it is there; packed or encrypted tracks in them are left out.
 - Sound: AAC, MP3, Ogg Vorbis, Opus, FLAC and WAV. HE-AAC plays without its high frequencies.
-- Without a graphics card OpenGL ES 1.1 to 3.0 is drawn by the processor. That is fine for 2D games and too slow for heavy 3D games. ASTC textures need a card.
+- Without a graphics card OpenGL ES 1.1 to 3.0 is drawn by the processor. That is fine for 2D games and too slow for heavy 3D games.
 - Chinese, Japanese, Arabic, Hindi and other scripts are drawn with the fonts of the computer. Where it has none for a script, boxes stand in for the letters.
 - No debugger.
 - What an app prints becomes a PDF file in the folder with the downloads.

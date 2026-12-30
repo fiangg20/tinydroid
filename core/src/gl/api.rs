@@ -171,8 +171,39 @@ pub fn tex_sub(c: &mut Context, target: u32, level: i32, at: [i32; 3], size: [i3
     l.solid.set((whole || l.solid.get()) && all && l.f.alpha());
     auto(c, target, level);
 }
+/// ASTC is not kept packed as ETC is: the renderer here unpacks it at once, into plain pixels of this format.
+fn astc_pixels(f: u32) -> Option<F> { super::astc::shape(f).map(|s| if s.2 { F::Srgba8 } else { F::Rgba8 }) }
+/// Unpack `size` pixels of ASTC at `src` into a level of plain pixels, from `at` on.
+unsafe fn unpack_astc(l: &mut Level, format: u32, at: [usize; 3], size: [usize; 3], src: *const u8) {
+    let [w, h, d] = size;
+    if w == 0 || h == 0 { return; }
+    let one = super::astc::size(format, w, h);
+    for z in 0..d {
+        let Some(px) = super::astc::picture(format, w, h, std::slice::from_raw_parts(src.add(z * one), one)) else { return };
+        for (y, line) in px.chunks_exact(w * 4).enumerate() {
+            let o = l.at(at[0], at[1] + y, at[2] + z);
+            l.uses(o, line.len());
+            l.px[o..o + line.len()].copy_from_slice(line);
+        }
+    }
+}
+fn tex_astc(c: &mut Context, target: u32, level: i32, internal: u32, size: [i32; 3], len: i32, p: u64) {
+    let Some(f) = astc_pixels(internal) else { return };
+    if size.iter().any(|s| *s < 0 || *s > MAX as i32) || !(0..=12).contains(&level) { c.fail(INVALID_VALUE); return; }
+    let src = unpacked(c, p);
+    let [w, h, d] = size.map(|v| v as usize);
+    if huge(f, w, h, d) { c.fail(OUT_OF_MEMORY); return; }
+    let n = super::astc::size(internal, w, h) * d;
+    if len as usize != n { c.fail(INVALID_VALUE); return; }
+    if !inside(c, c.unpackb, p, n) { c.fail(INVALID_OPERATION); return; }
+    let mut l = Level::new(f, w, h, d);
+    if src as usize >= 4096 { unsafe { unpack_astc(&mut l, internal, [0; 3], [w, h, d], src); } }
+    let (t, face) = match texture(c, target) { Some(t) => t, None => return };
+    t.set(level as usize, face, Some(l));
+}
 fn tex_packed(c: &mut Context, target: u32, level: i32, internal: u32, size: [i32; 3], len: i32, p: u64) {
     if (0x8b90..=0x8b99).contains(&internal) { return palette(c, target, level, internal, size, len, p); }
+    if astc_pixels(internal).is_some() { return tex_astc(c, target, level, internal, size, len, p); }
     let f = match compressed(internal) { Some(f) => f, None => { c.fail(INVALID_ENUM); return; } };
     if size.iter().any(|s| *s < 0 || *s > MAX as i32) || !(0..=12).contains(&level) { c.fail(INVALID_VALUE); return; }
     let src = unpacked(c, p);
@@ -219,7 +250,7 @@ pub fn mipmaps(c: &mut Context, n: u32) {
     }
 }
 fn storage(c: &mut Context, target: u32, levels: i32, internal: u32, size: [i32; 3]) {
-    let f = match stored(internal, 0, 0).or_else(|| compressed(internal)) { Some(f) => f, None => { c.fail(INVALID_ENUM); return; } };
+    let f = match stored(internal, 0, 0).or_else(|| compressed(internal)).or_else(|| astc_pixels(internal)) { Some(f) => f, None => { c.fail(INVALID_ENUM); return; } };
     if levels < 1 || size.iter().any(|s| *s < 1 || *s > MAX as i32) { c.fail(INVALID_VALUE); return; }
     if levels > 13 { c.fail(INVALID_OPERATION); return; }
     if huge(f, size[0] as usize, size[1] as usize, size[2] as usize) { c.fail(OUT_OF_MEMORY); return; }
@@ -592,7 +623,7 @@ pub static API: &[(&str, Fun)] = &[
     ("glTexImage2D", |c, a| { tex_image(c, a.u(0), a.n(1), a.u(2), [a.n(3), a.n(4), 1], a.u(6), a.u(7), a.p(8)); 0 }), ("glTexImage3D", |c, a| { tex_image(c, a.u(0), a.n(1), a.u(2), [a.n(3), a.n(4), a.n(5)], a.u(7), a.u(8), a.p(9)); 0 }),
     ("glTexSubImage2D", |c, a| { tex_sub(c, a.u(0), a.n(1), [a.n(2), a.n(3), 0], [a.n(4), a.n(5), 1], a.u(6), a.u(7), a.p(8)); 0 }), ("glTexSubImage3D", |c, a| { tex_sub(c, a.u(0), a.n(1), [a.n(2), a.n(3), a.n(4)], [a.n(5), a.n(6), a.n(7)], a.u(8), a.u(9), a.p(10)); 0 }),
     ("glCompressedTexImage2D", |c, a| { tex_packed(c, a.u(0), a.n(1), a.u(2), [a.n(3), a.n(4), 1], a.n(6), a.p(7)); 0 }), ("glCompressedTexImage3D", |c, a| { tex_packed(c, a.u(0), a.n(1), a.u(2), [a.n(3), a.n(4), a.n(5)], a.n(7), a.p(8)); 0 }),
-    ("glCompressedTexSubImage2D", |c, a| { packed_sub(c, a.u(0), a.n(1), [a.n(2), a.n(3), 0], [a.n(4), a.n(5), 1], a.n(7), a.p(8)); 0 }), ("glCompressedTexSubImage3D", |c, a| { packed_sub(c, a.u(0), a.n(1), [a.n(2), a.n(3), a.n(4)], [a.n(5), a.n(6), a.n(7)], a.n(9), a.p(10)); 0 }),
+    ("glCompressedTexSubImage2D", |c, a| { packed_sub(c, a.u(0), a.n(1), [a.n(2), a.n(3), 0], [a.n(4), a.n(5), 1], a.u(6), a.n(7), a.p(8)); 0 }), ("glCompressedTexSubImage3D", |c, a| { packed_sub(c, a.u(0), a.n(1), [a.n(2), a.n(3), a.n(4)], [a.n(5), a.n(6), a.n(7)], a.u(8), a.n(9), a.p(10)); 0 }),
     ("glCopyTexImage2D", |c, a| { copy_tex(c, a.u(0), a.n(1), Some(a.u(2)), [0; 3], a.n(3), a.n(4), a.n(5), a.n(6)); 0 }), ("glCopyTexSubImage2D", |c, a| { copy_tex(c, a.u(0), a.n(1), None, [a.n(2), a.n(3), 0], a.n(4), a.n(5), a.n(6), a.n(7)); 0 }), ("glCopyTexSubImage3D", |c, a| { copy_tex(c, a.u(0), a.n(1), None, [a.n(2), a.n(3), a.n(4)], a.n(5), a.n(6), a.n(7), a.n(8)); 0 }),
     ("glTexStorage2D", |c, a| { storage(c, a.u(0), a.n(1), a.u(2), [a.n(3), a.n(4), 1]); 0 }), ("glTexStorage3D", |c, a| { storage(c, a.u(0), a.n(1), a.u(2), [a.n(3), a.n(4), a.n(5)]); 0 }), ("glGenerateMipmap", |c, a| { let k = match kind_of(a.u(0)) { Some((k, _)) => k, None => return c.fail(INVALID_ENUM) }; let n = c.bound(k); if c.being(n) { c.flush(); } mipmaps(c, n); c.dirty = true; 0 }),
     ("glTexParameterf", |c, a| tex_param(c, a.u(0), a.u(1), a.f[0])), ("glTexParameteri", |c, a| tex_param(c, a.u(0), a.u(1), a.n(2) as f32)), ("glTexParameterfv", |c, a| { if a.u(1) == 0x8b9d { return 0; } tex_param(c, a.u(0), a.u(1), f(r32(a.p(2), 0))) }), ("glTexParameteriv", |c, a| { if a.u(1) == 0x8b9d { crop(c, a.p(2)); return 0; } if a.u(1) == 0x8e46 { for k in 0..4 { tex_param(c, a.u(0), 0x8e42 + k, r32(a.p(2), k as usize) as i32 as f32); } return 0; } tex_param(c, a.u(0), a.u(1), r32(a.p(2), 0) as i32 as f32) }),
@@ -654,9 +685,18 @@ pub static API: &[(&str, Fun)] = &[
 fn crop(c: &mut Context, p: u64) { let n = c.bound(0); if let Some(f) = c.fixed.as_mut() { f.crop.insert(n, std::array::from_fn(|k| r32(p, k) as i32)); } }
 fn samp_param(c: &mut Context, n: u32, e: u32, v: f32) -> u64 { c.dirty = true; match c.s().samp.get_mut(&n) { Some(s) => match param(s, e, v) { Ok(true) => 0, Ok(false) => c.fail(INVALID_ENUM), Err(e) => c.fail(e) }, None => c.fail(INVALID_OPERATION) } }
 fn tex_ask(t: &Texture, e: u32) -> f32 { match e { 0x813c => t.base as f32, 0x813d => t.max as f32, 0x912f => (t.fixed > 0) as u32 as f32, 0x82df => t.fixed as f32, 0x8e42..=0x8e45 => match t.swz[e as usize - 0x8e42] { 4 => 0., 5 => 1., k => (0x1903 + k as u32) as f32 }, 0x8191 => t.auto as u32 as f32, 0x8d68 => 1., e => param_of(&t.smp, e).unwrap_or(0.) } }
-fn packed_sub(c: &mut Context, target: u32, level: i32, at: [i32; 3], size: [i32; 3], len: i32, p: u64) {
+fn packed_sub(c: &mut Context, target: u32, level: i32, at: [i32; 3], size: [i32; 3], format: u32, len: i32, p: u64) {
     let src = unpacked(c, p);
     let (t, face) = match texture(c, target) { Some(t) => t, None => return };
+    if let (Some(f), Some((bw, bh, _))) = (astc_pixels(format), super::astc::shape(format)) {
+        let l = match t.edit(level.max(0) as usize, face, true) { Some(l) if l.f == f => l, _ => { c.fail(INVALID_OPERATION); return; } };
+        let [w, h, d] = size.map(|v| v.max(0) as usize);
+        let n = super::astc::size(format, w, h) * d;
+        if at.iter().any(|a| *a < 0) || at[0] as usize % bw != 0 || at[1] as usize % bh != 0 || at[0] as usize + w > l.w || at[1] as usize + h > l.h || at[2] as usize + d > l.d || len as usize != n || !inside(c, c.unpackb, p, n) || (src as usize) < 4096 { c.fail(INVALID_VALUE); return; }
+        unsafe { unpack_astc(l, format, at.map(|v| v as usize), [w, h, d], src); }
+        l.solid.set(false);
+        return;
+    }
     let l = match t.edit(level.max(0) as usize, face, true) { Some(l) if l.f.blocks() => l, _ => { c.fail(INVALID_OPERATION); return; } };
     let [w, h, d] = size.map(|v| v.max(0) as usize);
     let (row, n) = l.f.rows(w, h);

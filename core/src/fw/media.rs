@@ -1,16 +1,19 @@
-//! What a player needs apart from pictures: the tables of an MP4 file and AAC sound. The
-//! player itself is java/tinydroid/Player.java.
+//! What a player needs apart from pictures: the tables of an MP4 file (those of Matroska are made in matroska.rs) and
+//! the sound. The player itself is java/tinydroid/Player.java.
 use crate::{h264, h265};
 use crate::video::{start_codes, Decoder};
+use super::matroska::Matroska;
+use super::tunes::Packets;
 use crate::vm::*;
 use symphonia_core::audio::{AudioBufferRef, Signal};
 use symphonia_core::codecs::{CodecParameters, Decoder as _, DecoderOptions, CODEC_TYPE_AAC};
 use symphonia_core::formats::Packet;
 
 // ---- MP4 ----
-struct Sample { at: u64, size: u32, late: i32, time: i64, key: bool }
-struct Track { video: bool, codec: [u8; 4], w: u32, h: u32, turn: u32, rate: u32, ch: u32, config: Vec<u8>, s: Vec<Sample> }
-struct Movie { tracks: Vec<Track>, us: i64 }
+pub(super) struct Sample { pub at: u64, pub size: u32, pub late: i32, pub time: i64, pub key: bool }
+/// `config2`: the second thing a decoder wants first, for Vorbis
+pub(super) struct Track { pub video: bool, pub codec: [u8; 4], pub w: u32, pub h: u32, pub turn: u32, pub rate: u32, pub ch: u32, pub config: Vec<u8>, pub config2: Vec<u8>, pub s: Vec<Sample> }
+pub(super) struct Movie { pub tracks: Vec<Track>, pub us: i64 }
 
 fn be32(d: &[u8], o: usize) -> u32 { d.get(o..o + 4).map_or(0, |b| u32::from_be_bytes(b.try_into().unwrap())) }
 fn be64(d: &[u8], o: usize) -> u64 { (be32(d, o) as u64) << 32 | be32(d, o + 4) as u64 }
@@ -53,7 +56,7 @@ fn track(d: &[u8], scale: u32) -> Option<Track> {
     let ts = if *mh.first()? == 1 { be32(mh, 20) } else { be32(mh, 12) };
     let st = find(md, &[b"minf", b"stbl"])?;
     let (codec, e) = boxes(find(st, &[b"stsd"])?.get(8..)?).next()?;
-    let mut t = Track { video, codec: codec.try_into().unwrap(), w: 0, h: 0, turn: 0, rate: 0, ch: 0, config: vec![], s: vec![] };
+    let mut t = Track { video, codec: codec.try_into().unwrap(), w: 0, h: 0, turn: 0, rate: 0, ch: 0, config: vec![], config2: vec![], s: vec![] };
     if video {
         t.w = be16(e, 24); t.h = be16(e, 26);
         for c in [b"avcC", b"hvcC", b"bvcC"] { if let Some(c) = e.get(78..).and_then(|x| find(x, &[c])) { t.config = c.to_vec(); } }
@@ -142,13 +145,45 @@ impl Aac {
 }
 
 fn mv(h: i64) -> &'static Movie { unsafe { &*(h as usize as *const Movie) } }
-fn aac(h: i64) -> &'static mut Aac { unsafe { &mut *(h as usize as *mut Aac) } }
+/// The names that start with `mk` are only given to tracks of Matroska files: MediaExtractor takes what it gets from an MP4 file for AAC.
+/// The sound of one track, and room for a packet with what its decoder wants behind it
+struct Sound { d: Packets, pad: usize, b: Vec<u8> }
+fn sound(h: i64) -> &'static mut Sound { unsafe { &mut *(h as usize as *mut Sound) } }
+impl Sound {
+    fn new(t: &Track) -> Option<Sound> {
+        let (mime, rate, ch, pad) = match &t.codec {
+            b"mp4a" => { let a = Aac::new(&t.config)?; ("audio/mp4a-latm", a.rate, a.ch, 0) }
+            b"mkop" => ("audio/opus", 48000, t.config.get(9).map_or(2, |c| *c as u32), 0),
+            // (Android has a number of four bytes behind each packet of Vorbis)
+            b"mkvo" => ("audio/vorbis", t.rate, t.ch, 4),
+            b"mkfl" => ("audio/flac", t.rate, t.ch, 0),
+            b"mkmp" => ("audio/mpeg", t.rate, t.ch.min(2), 0),
+            _ => return None,
+        };
+        // the sound card gets one channel or two
+        if !(1..=2).contains(&ch) { return None; }
+        Some(Sound { d: Packets::new(mime, rate, ch, &t.config, &t.config2)?, pad, b: vec![] })
+    }
+    /// Samples of one packet, as many as fit into `out`
+    fn decode(&mut self, p: &[u8], out: &mut [i16]) -> usize {
+        self.b.clear();
+        self.b.extend_from_slice(p);
+        self.b.resize(p.len() + self.pad, 0);
+        self.d.packet(&self.b);
+        let n = self.d.out.len().min(out.len());
+        out[..n].copy_from_slice(&self.d.out[..n]);
+        n
+    }
+}
+fn mkv(h: i64) -> &'static mut Matroska { unsafe { &mut *(h as usize as *mut Matroska) } }
 fn vid(h: i64) -> &'static mut Decoder { unsafe { &mut *(h as usize as *mut Decoder) } }
 impl Track {
     /// H.265; some files call it `bvc1`
     fn hevc(&self) -> bool { matches!(&self.codec, b"hvc1" | b"hev1" | b"bvc1") && self.config.len() > 22 }
     /// Is there a decoder for these pictures? For H.265 only with 8 bits, and colours for every second sample.
-    fn known(&self) -> bool { matches!(&self.codec, b"avc1" | b"avc3") && self.config.len() > 6 || self.hevc() && self.config[16] & 3 == 1 && (self.config[17] | self.config[18]) & 7 == 0 }
+    pub(super) fn known(&self) -> bool {
+        if self.video { matches!(&self.codec, b"avc1" | b"avc3") && self.config.len() > 6 || self.hevc() && self.config[16] & 3 == 1 && (self.config[17] | self.config[18]) & 7 == 0 } else if &self.codec == b"mp4a" { !self.config.is_empty() } else { Sound::new(self).is_some() }
+    }
     /// Bytes that hold the length of a unit, and the parameter sets with start codes
     fn sets(&self) -> (usize, Vec<u8>) { if self.hevc() { h265::config(&self.config) } else { h264::config(&self.config) } }
 }
@@ -162,7 +197,7 @@ pub fn register(n: &mut Nats) {
         let m = mv(a.j(0));
         let i = match m.tracks.iter().position(|t| t.video == a.z(2)) { Some(i) => i, None => return Ok(0) };
         let t = &m.tracks[i];
-        let ok = if t.video { t.known() } else { &t.codec == b"mp4a" && !t.config.is_empty() };
+        let ok = t.known();
         Ok(vm.arr_ints(&[i as i32, t.s.len() as i32, t.w as i32, t.h as i32, t.turn as i32, ok as i32, t.rate as i32, t.ch as i32]) as u64)
     });
     // place in the file, size, time, whether decoding can start here
@@ -190,22 +225,57 @@ pub fn register(n: &mut Nats) {
     n.n("config", |vm, a| { let c = &mv(a.j(0)).tracks[a.u(2) as usize].config; Ok(vm.arr_bytes(c) as u64) });
     n.n("sort", |_, a| Ok(mv(a.j(0)).tracks[a.u(2) as usize].hevc() as u64));
     n.n("sets", |vm, a| { let c = mv(a.j(0)).tracks[a.u(2) as usize].sets().1; Ok(vm.arr_bytes(&c) as u64) });
-    n.n("sound", |_, a| Ok(Aac::new(&mv(a.j(0)).tracks[a.u(2) as usize].config).map_or(0, crate::handle)));
-    n.n("rate", |_, a| Ok(aac(a.j(0)).rate as u64));
-    n.n("channels", |_, a| Ok(aac(a.j(0)).ch as u64));
-    n.n("closeSound", |_, a| { unsafe { drop(Box::from_raw(a.j(0) as usize as *mut Aac)) } Ok(0) });
-    n.n("resetSound", |_, a| { aac(a.j(0)).d.reset(); Ok(0) });
+    n.n("sound", |_, a| Ok(Sound::new(&mv(a.j(0)).tracks[a.u(2) as usize]).map_or(0, crate::handle)));
+    // a Matroska file, a part at a time
+    n.n("mkv", |_, a| Ok(crate::handle(Matroska::new(a.j(0).max(0) as u64))));
+    n.n("mkvAt", |_, a| Ok(mkv(a.j(0)).wants().map_or(-1i64 as u64, |w| w.0)));
+    n.n("mkvLength", |_, a| Ok(mkv(a.j(0)).wants().map_or(0, |w| w.1 as u64)));
+    n.n("mkvFeed", |vm, a| { mkv(a.j(0)).feed(bytes(vm, a.r(2), a.u(3) as usize)); Ok(0) });
+    n.n("mkvEnd", |_, a| { let m = *unsafe { Box::from_raw(a.j(0) as usize as *mut Matroska) }; Ok(m.end().map_or(0, crate::handle)) });
+    n.n("rate", |_, a| Ok(sound(a.j(0)).d.rate as u64));
+    n.n("channels", |_, a| Ok(sound(a.j(0)).d.ch as u64));
+    n.n("closeSound", |_, a| { unsafe { drop(Box::from_raw(a.j(0) as usize as *mut Sound)) } Ok(0) });
+    n.n("resetSound", |_, a| { sound(a.j(0)).d.reset(); Ok(0) });
     n.n("decode", |vm, a| {
         let p = bytes(vm, a.r(2), a.u(3) as usize);
         let o = vm.heap.bytes(a.r(4));
         let o = unsafe { std::slice::from_raw_parts_mut(o.as_mut_ptr() as *mut i16, o.len() / 2) };
-        Ok(aac(a.j(0)).decode(p, o) as u64)
+        Ok(sound(a.j(0)).decode(p, o) as u64)
     });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// MKV=file cargo test sound_of_a_matroska_file: reads the tables, decodes all of the sound and writes it next to the file
+    #[test]
+    fn sound_of_a_matroska_file() {
+        let p = match std::env::var("MKV") { Ok(p) => p, Err(_) => return };
+        let d = std::fs::read(&p).unwrap();
+        let mut x = Matroska::new(d.len() as u64);
+        while let Some((at, n)) = x.wants() { x.feed(&d[at as usize..][..n]); }
+        let m = x.end().unwrap();
+        for t in &m.tracks { println!("{} {}x{} {} Hz {} ch, known {}, {} samples, {} key, {} us", String::from_utf8_lossy(&t.codec), t.w, t.h, t.rate, t.ch, t.known(), t.s.len(), t.s.iter().filter(|s| s.key).count(), m.us); }
+        if let Some(t) = m.tracks.iter().find(|t| t.video && t.known()) {
+            let k = if t.hevc() { 1 } else { 0 };
+            let unit = (t.config[if t.hevc() { 21 } else { 4 }] & 3) as usize + 1;
+            let mut dec = if k == 1 { Decoder::hevc() } else { Decoder::new() };
+            dec.push(&t.sets().1, 0);
+            dec.work(1);
+            let (mut shown, mut n) = (vec![], 0);
+            for s in &t.s { dec.push(&start_codes(&d[s.at as usize..][..s.size as usize], unit), s.time + s.late as i64); while !dec.work(1 << 20) {} while let Some(f) = dec.frame() { shown.push(f); n += 1; } }
+            dec.drain();
+            while !dec.work(1 << 20) {}
+            while dec.frame().is_some() { n += 1; }
+            println!("{n} pictures, {} of them could not be decoded", dec.bad());
+        }
+        let Some(t) = m.tracks.iter().find(|t| !t.video && t.known()) else { return };
+        let mut a = Sound::new(t).unwrap();
+        let (mut o, mut all) = (vec![0i16; 16384], vec![]);
+        for s in &t.s { let n = a.decode(&d[s.at as usize..][..s.size as usize], &mut o); all.extend(o[..n].iter().flat_map(|v| v.to_le_bytes())); }
+        println!("{} Hz {} ch, {} bytes", a.d.rate, a.d.ch, all.len());
+        std::fs::write(p + ".pcm", all).unwrap();
+    }
     /// MP4=file cargo test sound_of_a_file: writes the sound next to it, for a comparison
     #[test]
     fn sound_of_a_file() {

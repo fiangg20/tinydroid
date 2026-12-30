@@ -27,7 +27,7 @@ import java.util.ArrayDeque;
 
 /**
  * MediaPlayer. Its native methods end up here, in static methods of the same name. Each player has
- * a thread that reads an MP4 file, feeds the sound card, and shows pictures when the sound has come
+ * a thread that reads an MP4 or Matroska (MKV, WebM) file, feeds the sound card, and shows pictures when the sound has come
  * to their time. A file from the net is written to a nameless file while it plays, so what is not
  * needed at the moment does not take memory.
  */
@@ -38,6 +38,12 @@ public final class Player implements Runnable {
     // ---- core/src/fw/media.rs ----
     static native long movie(byte[] moov, int n);
     static native void closeMovie(long m);
+    // ---- core/src/fw/matroska.rs: the same tables, from a file that has none ----
+    private static native long mkv(long size);
+    private static native long mkvAt(long x);
+    private static native long mkvLength(long x);
+    private static native void mkvFeed(long x, byte[] b, int n);
+    private static native long mkvEnd(long x);
     static native long duration(long m);
     /** {number, samples, width, height, turn, can be decoded, rate, channels} */
     static native int[] track(long m, boolean video);
@@ -309,7 +315,8 @@ public final class Player implements Runnable {
         // the tables are in one box at the top level, before or after the contents
         byte[] h = new byte[16], t = null;
         int n = 0;
-        for (long at = 0; t == null; ) {
+        if (src.read(0, h, 4) && be(h, 0) == 0x1A45DFA3L) m = matroska();
+        for (long at = 0; t == null && m == 0; ) {
             if (!src.read(at, h, 8)) throw new Unsupported("no movie in this file");
             long size = be(h, 0);
             int head = 8, type = (int) be(h, 4);
@@ -328,18 +335,37 @@ public final class Player implements Runnable {
             if (size < head) throw new Unsupported("no movie in this file");
             at += size;
         }
-        m = movie(t, n);
+        if (m == 0) m = movie(t, n);
         if (m == 0) throw new Unsupported("no tracks");
         v = track(m, true); a = track(m, false);
         if (v != null && v[5] == 0) android.util.Log.w("MediaPlayer", "no decoder for " + codec(m, v[0]));
         if (a != null && a[5] != 0) aac = sound(m, a[0]);
         if (v != null && v[5] != 0) { int k = sort(m, v[0]); hevc = k == 1; dec = Codec.open(k); configure(dec, m, v[0]); }
         if (dec == 0 && aac == 0) throw new Unsupported("no decoder for these tracks");
-        if (aac != 0) { rate = rate(aac); ch = channels(aac); pcm = new short[2048 * ch]; }
+        if (aac != 0) { rate = rate(aac); ch = channels(aac); pcm = new short[8192 * ch]; }
         dur = duration(m);
         if (v != null) { boolean turn = v[4] % 180 != 0; width = turn ? v[3] : v[2]; height = turn ? v[2] : v[3]; post(E_SIZE, width, height); } else post(E_SIZE, 0, 0);
         jump(0);
         if (LOG) log("prepared: " + width + "x" + height + ", " + dur / 1000 + " ms, sound " + rate + " Hz " + ch);
+    }
+    /** The tables of a Matroska file, which is gone through once from the front to the back: of a file from the net that is when all of it is there. 0: none */
+    private long matroska() throws IOException {
+        long size = src.size();
+        if (size <= 0) return 0;
+        long x = mkv(size), m = 0;
+        byte[] b = new byte[1 << 16];
+        try {
+            for (long at; (at = mkvAt(x)) >= 0; ) {
+                int n = (int) mkvLength(x);
+                if (b.length < n) b = new byte[n];
+                if (!src.read(at, b, n)) break;
+                mkvFeed(x, b, n);
+            }
+        } finally {
+            // (also when the file cannot be read: the reader has to go)
+            m = mkvEnd(x);
+        }
+        return m;
     }
     /** Is it a file with nothing but sound? */
     private boolean music() throws IOException {
