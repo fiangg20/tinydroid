@@ -1,4 +1,4 @@
-//! The shell: what `adb shell` talks to. The usual language of sh, without job control.
+//! The shell: what `adb shell` talks to. The usual language of sh. A person at a terminal can stop a command with Ctrl-Z and go on with it with `fg` or `bg`.
 //! Commands of a pipeline run side by side, as futures.
 use super::cmds;
 use super::*;
@@ -728,7 +728,14 @@ pub async fn session(cx: Cx, o: &[String], cmd: &str, rx: Rc<Pipe>, tx: Rc<Pipe>
     let mut run: Pin<Box<dyn Future<Output = i32> + '_>> = Box::pin(async {
         if !tty { if cmd.is_empty() { return program(&mut sh, fd).await; } sh.stays = stays(cmd); let r = sh.eval(cmd, fd).await; return sh.over.unwrap_or(r); }
         let mut app = None;
-        match nested(&sh, cmd, &fd).await { Some(Ok(n)) => (sh, app) = n, Some(Err(c)) => return c, None if cmd.is_empty() => {} None => return watch(&mut sh, cmd, &inp, &fd, &mut vec![]).await }
+        match nested(&sh, cmd, &fd).await { Some(Ok(n)) => (sh, app) = n, Some(Err(c)) => return c, None if cmd.is_empty() => {} None => {
+            let p: Rc<Pipe> = Default::default();
+            let cx = sh.cx.clone();
+            let f = Fds { i: Io::Pipe(p.clone()), ..fd.clone() };
+            let r = { let mut run = sh.eval(cmd, f); watch(&cx, &mut run, &p, &inp, &fd, &mut vec![], false).await.unwrap_or(148) };
+            if r == 130 && sh.over.is_none() { fd.o.write(&cx, b"\n").await; }
+            return sh.over.unwrap_or(r);
+        } }
         let (cx, mut ahead) = (sh.cx.clone(), vec![]);
         let l = interactive(&mut sh, inp.clone(), fd, &mut ahead);
         match app { Some(a) => cx.named(&a, l).await, None => l.await }
@@ -749,35 +756,93 @@ pub async fn terminal(sh: &mut Sh, a: Vec<String>, t: &Rc<crate::pty::Pty>, fd: 
     t.shell.set(false);
     r
 }
-/// Run a command with a terminal in front of it: Ctrl-C ends it, Ctrl-D ends its input. What was typed but not read stays in `ahead`.
-async fn watch(sh: &mut Sh, s: &str, inp: &Rc<Pipe>, fd: &Fds, ahead: &mut Vec<u8>) -> i32 {
-    let cx = sh.cx.clone();
-    let p: Rc<Pipe> = Default::default();
+/// Run a command with a terminal in front of it: Ctrl-C ends it, Ctrl-D ends its input, and Ctrl-Z stops it if it `may` be. What was typed but not read stays in `ahead`.
+/// None: it has been stopped.
+async fn watch(cx: &Cx, run: &mut Fut<'_, i32>, p: &Rc<Pipe>, inp: &Rc<Pipe>, fd: &Fds, ahead: &mut Vec<u8>, may: bool) -> Option<i32> {
     let mut line: Vec<u8> = vec![];
-    let r = {
-        let mut run = sh.eval(s, Fds { i: Io::Pipe(p.clone()), ..fd.clone() });
-        poll_fn(|w| {
-            let b: Vec<u8> = inp.q.borrow_mut().drain(..).collect();
-            if !b.is_empty() { cx.moved(); }
-            let mut echo = vec![];
-            for c in b {
-                match c {
-                    3 => { if let Io::Packet(_, t, _) | Io::Tty(t) = &fd.o { let m = b"^C"; let mut q = t.q.borrow_mut(); if v2(&fd.o) { q.extend([1, 2, 0, 0, 0]); } q.extend(m); } return Poll::Ready(130); }
-                    4 => { if line.is_empty() { p.shut.set(true); } else { p.q.borrow_mut().extend(line.drain(..)); } }
-                    8 | 127 => if line.pop().is_some() { echo.extend(b"\x08 \x08"); },
-                    b'\r' | b'\n' => { line.push(b'\n'); echo.extend(b"\r\n"); p.q.borrow_mut().extend(line.drain(..)); }
-                    c => { line.push(c); echo.push(c); }
+    let mut rest: Vec<u8> = vec![];
+    let r = poll_fn(|w| {
+        let b: Vec<u8> = inp.q.borrow_mut().drain(..).collect();
+        if !b.is_empty() { cx.moved(); }
+        let mut echo = vec![];
+        let mut keys = b.into_iter();
+        while let Some(c) = keys.next() {
+            match c {
+                3 => { show(&fd.o, b"^C"); rest.extend(keys); return Poll::Ready(Some(130)); }
+                26 if may => {
+                    show(&fd.o, &echo);
+                    show(&fd.o, b"^Z");
+                    rest.extend(keys);
+                    cx.0.halt.set(true);
+                    let r = run.as_mut().poll(w);
+                    cx.0.halt.set(false);
+                    return match r { Poll::Ready(r) => Poll::Ready(Some(r)), Poll::Pending => Poll::Ready(None) };
                 }
+                26 => {}
+                4 => { if line.is_empty() { p.shut.set(true); } else { p.q.borrow_mut().extend(line.drain(..)); } }
+                8 | 127 => if line.pop().is_some() { echo.extend(b"\x08 \x08"); },
+                b'\r' | b'\n' => { line.push(b'\n'); echo.extend(b"\r\n"); p.q.borrow_mut().extend(line.drain(..)); }
+                c => { line.push(c); echo.push(c); }
             }
-            if !echo.is_empty() { if let Io::Packet(_, t, _) | Io::Tty(t) = &fd.o { let mut q = t.q.borrow_mut(); if v2(&fd.o) { q.push_back(1); q.extend((echo.len() as u32).to_le_bytes()); } q.extend(&echo); } }
-            if inp.shut.get() { p.shut.set(true); }
-            run.as_mut().poll(w)
-        }).await
-    };
-    if r == 130 && !matches!(sh.over, Some(_)) { fd.o.write(&cx, b"\n").await; sh.jump = None; sh.back = None; sh.deep = 0; }
-    ahead.extend(p.q.take());
+        }
+        show(&fd.o, &echo);
+        if inp.shut.get() { p.shut.set(true); }
+        run.as_mut().poll(w).map(Some)
+    }).await;
+    // (what a stopped one has not read waits for it)
+    if r.is_some() { ahead.extend(p.q.take()); }
     ahead.extend(line);
-    sh.over.unwrap_or(r)
+    ahead.extend(rest);
+    r
+}
+/// What is shown at once, without waiting for room
+fn show(o: &Io, b: &[u8]) {
+    if b.is_empty() { return; }
+    if let Io::Packet(_, t, _) | Io::Tty(t) = o { let mut q = t.q.borrow_mut(); if v2(o) { q.push_back(1); q.extend((b.len() as u32).to_le_bytes()); } q.extend(b); }
+}
+/// A command that Ctrl-Z has stopped. Nothing of it goes on while nobody asks it to; after `bg` it is asked again.
+struct Held { n: u32, text: String, p: Rc<Pipe>, run: Fut<'static, i32>, on: bool, done: Option<i32> }
+/// Do this, and let those go on that are in the background
+async fn beside<T>(held: &mut [Held], f: impl Future<Output = T>) -> T {
+    let mut f = std::pin::pin!(f);
+    poll_fn(|w| {
+        for j in held.iter_mut().filter(|j| j.on && j.done.is_none()) { if let Poll::Ready(r) = j.run.as_mut().poll(w) { j.done = Some(r); } }
+        f.as_mut().poll(w)
+    }).await
+}
+/// May Ctrl-Z stop this? It goes on in a copy of the shell then, where a `cd` or a variable would be lost: so only what runs programs, or is in a copy anyway
+fn stoppable(sh: &Sh, n: &Node) -> bool {
+    match n {
+        Node::Seq(v) => v.len() == 1 && stoppable(sh, &v[0]),
+        Node::With(n, _) => stoppable(sh, n),
+        Node::Pipe(_) | Node::Sub(_) => true,
+        // (nor one whose words set something, or that would end the shell by failing)
+        Node::Cmd(set, w, _) => set.is_empty() && !sh.flags.contains('e') && !w.iter().flatten().any(|p| matches!(p, Part::Math(..)) || matches!(p, Part::Var(_, o, ..) if o.contains('=')))
+            && matches!(w.first().map(|w| &w[..]), Some([Part::Lit(n)]) if !sh.funcs.contains_key(n) && (n.contains('/') || cmds::file(&sh.cx, n))),
+        _ => false,
+    }
+}
+/// `jobs`, `fg` and `bg`
+async fn control(cx: &Cx, c: &str, which: Option<&str>, held: &mut Vec<Held>, inp: &Rc<Pipe>, fd: &Fds, ahead: &mut Vec<u8>) -> i32 {
+    if c == "jobs" {
+        for j in held.iter() { fd.o.write(cx, format!("[{}]  {}  {}\r\n", j.n, if j.on { "Running" } else { "Stopped" }, j.text).as_bytes()).await; }
+        return 0;
+    }
+    let n = which.map(|x| x.trim_start_matches('%').parse::<u32>().unwrap_or(0));
+    let Some(i) = held.iter().rposition(|j| n.is_none_or(|n| j.n == n)) else { fd.e.write(cx, format!("/system/bin/sh: {c}: no such job\r\n").as_bytes()).await; return 1; };
+    if c == "bg" {
+        held[i].on = true;
+        fd.o.write(cx, format!("[{}]  {} &\r\n", held[i].n, held[i].text).as_bytes()).await;
+        return 0;
+    }
+    let mut j = held.remove(i);
+    fd.o.write(cx, format!("{}\r\n", j.text).as_bytes()).await;
+    if let Some(r) = j.done { return r; }
+    let p = j.p.clone();
+    match beside(held, watch(cx, &mut j.run, &p, inp, fd, ahead, true)).await {
+        Some(r) => { if r == 130 { fd.o.write(cx, b"\n").await; } r }
+        None => { fd.o.write(cx, format!("\r\n[{}]  Stopped  {}\r\n", j.n, j.text).as_bytes()).await; j.on = false; held.insert(i, j); 148 }
+    }
 }
 fn v2(o: &Io) -> bool { matches!(o, Io::Packet(..)) }
 /// A program on standard input: command by command, because commands may read from there, too.
@@ -810,9 +875,13 @@ async fn interactive(sh: &mut Sh, inp: Rc<Pipe>, fd: Fds, ahead: &mut Vec<u8>) -
     if !sh.flags.contains('i') { sh.flags.push('i'); }
     let mut hist: Vec<String> = vec![];
     let mut text = String::new();
+    // what Ctrl-Z has stopped: it ends with the shell
+    let mut held: Vec<Held> = vec![];
     loop {
+        for j in held.iter().filter(|j| j.done.is_some()) { fd.o.write(&cx, format!("[{}]  Done  {}\r\n", j.n, j.text).as_bytes()).await; }
+        held.retain(|j| j.done.is_none());
         let p = if text.is_empty() { format!("{}:{} {} ", sh.var("HOSTNAME").unwrap_or_default(), sh.cwd, '$') } else { "> ".into() };
-        let l = match edit(sh, &p, &inp, &fd.o, &mut hist, ahead).await { Some(Some(l)) => l, Some(None) => { text.clear(); sh.status = 130; continue; } None => return sh.status };
+        let l = match beside(&mut held, edit(sh, &p, &inp, &fd.o, &mut hist, ahead)).await { Some(Some(l)) => l, Some(None) => { text.clear(); sh.status = 130; continue; } None => return sh.status };
         text.push_str(&l);
         text.push('\n');
         if text.trim().is_empty() { text.clear(); continue; }
@@ -824,8 +893,37 @@ async fn interactive(sh: &mut Sh, inp: Rc<Pipe>, fd: Fds, ahead: &mut Vec<u8>) -
             Some(Err(c)) => { sh.status = c; continue; }
             None => {}
         }
+        let mut words = t.split_whitespace();
+        if let (Some(c @ ("jobs" | "fg" | "bg")), which, None) = (words.next(), words.next(), words.next()) {
+            if !sh.funcs.contains_key(c) { sh.status = control(&cx, c, which, &mut held, &inp, &fd, ahead).await; continue; }
+        }
         let ok = Parser::parse(&t).is_ok();
-        sh.status = watch(sh, &t, &inp, &fd, ahead).await;
+        if Parser::parse(&t).is_ok_and(|n| stoppable(sh, &n)) {
+            // it runs in a copy of the shell, so that it can wait while this one goes on
+            let p: Rc<Pipe> = Default::default();
+            let (mut s, f, line) = (sh.clone(), Fds { i: Io::Pipe(p.clone()), ..fd.clone() }, t.clone());
+            let mut run: Fut<'static, i32> = Box::pin(async move { let r = s.eval(&line, f).await; s.over.unwrap_or(r) });
+            sh.status = match beside(&mut held, watch(&cx, &mut run, &p, &inp, &fd, ahead, true)).await {
+                Some(130) => { fd.o.write(&cx, b"\n").await; 130 }
+                Some(r) => r,
+                None => {
+                    let n = held.iter().map(|j| j.n).max().unwrap_or(0) + 1;
+                    let text = t.trim().to_string();
+                    fd.o.write(&cx, format!("\r\n[{n}]  Stopped  {text}\r\n").as_bytes()).await;
+                    held.push(Held { n, text, p, run, on: false, done: None });
+                    148
+                }
+            };
+        } else {
+            let p: Rc<Pipe> = Default::default();
+            let f = Fds { i: Io::Pipe(p.clone()), ..fd.clone() };
+            let r = {
+                let mut run = sh.eval(&t, f);
+                beside(&mut held, watch(&cx, &mut run, &p, &inp, &fd, ahead, false)).await.unwrap_or(148)
+            };
+            if r == 130 && sh.over.is_none() { fd.o.write(&cx, b"\n").await; sh.jump = None; sh.back = None; sh.deep = 0; }
+            sh.status = sh.over.unwrap_or(r);
+        }
         // a mistake does not end the shell
         if !ok { sh.over = None; }
         if let Some(c) = sh.over { return c; }
