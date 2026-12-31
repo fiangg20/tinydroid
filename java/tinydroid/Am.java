@@ -206,8 +206,8 @@ public abstract class Am extends IActivityManager.Stub {
     }
     private void ask(Svc s, Bind b, boolean again) throws RemoteException { if (b.asked && !again || b.conns.isEmpty()) return; b.asked = true; b.off = b.again = false; s.at().scheduleBindService(s, s.in == null ? b.i : Realm.copy(b.i), again, PROC_TOP); }
     /**
-     * There is one process, except for an app that wants several services of a kind at once (Pm.apart). A service that an app wants to have in another one (push, crash reports) works for itself
-     * there, and nobody in this one sees whether it does: it is not started. Whoever binds to it wants to talk to it, though, and gets it here.
+     * A second process is one of its own if it has only services (Pm.apart). One that has activities or receivers, too, is a part of the first one. A service that an app wants to have there
+     * (push, crash reports) works for itself, and nobody sees whether it does: it is not started. Whoever binds to it wants to talk to it, though, and gets it here.
      */
     private final HashMap<ComponentName, Intent> put = new HashMap<>();
     public ComponentName startService(IApplicationThread c, Intent i, String type, boolean fg, String pkg, String feat, int user) {
@@ -215,7 +215,7 @@ public abstract class Am extends IActivityManager.Stub {
             ServiceInfo x = find(i, type);
             if (x == null) return null;
             ComponentName n = new ComponentName(x.packageName, x.name);
-            synchronized (svcs) { if (!Pm.main(x.processName) && !svcs.containsKey(n)) { Log.i("tinydroid", "service of a second process not started: " + n.flattenToShortString() + " in " + x.processName); put.put(n, new Intent(i)); return n; } }
+            synchronized (svcs) { if (!Pm.main(x.processName) && !svcs.containsKey(n) && !Pm.get().apart(x)) { Log.i("tinydroid", "service of a second process not started: " + n.flattenToShortString() + " in " + x.processName); put.put(n, new Intent(i)); return n; } }
             synchronized (svcs) {
                 Svc s = svc(x);
                 s.started = true;
@@ -307,7 +307,9 @@ public abstract class Am extends IActivityManager.Stub {
         say(l);
         return any;
     }
-    /** A process of services has ended. Those who are bound hear that from what they have of it; what they still want begins again after a while. */
+    /** How often the process of a name has ended */
+    private final HashMap<String, Integer> fell = new HashMap<>();
+    /** A process of services has ended. Those who are bound hear that from what they have of it; what they still want begins again after a while, a longer one if it goes on ending. */
     void gone(Realm r) {
         boolean talked = false;
         synchronized (recs) { recs.removeIf(k -> k.in == r.n); }
@@ -320,7 +322,10 @@ public abstract class Am extends IActivityManager.Stub {
                 if (s.conns() > 0) idle.put(s.n, s);
             }
         }
-        new Handler(Boot.looper).postDelayed(() -> { synchronized (svcs) { for (Svc s : new ArrayList<>(idle.values())) if (s.needed()) try { svc(s.info); } catch (RemoteException e) { } } }, talked ? 1000 : 0);
+        int times;
+        synchronized (svcs) { times = fell.merge(r.name, 1, Integer::sum); }
+        long wait = times > 3 ? 1000L << Math.min(times - 3, 6) : talked ? 1000 : 0;
+        new Handler(Boot.looper).postDelayed(() -> { synchronized (svcs) { for (Svc s : new ArrayList<>(idle.values())) if (s.needed()) try { svc(s.info); } catch (RemoteException e) { } } }, wait);
     }
     /** The service wants to hear when somebody binds to it again; maybe somebody has done so meanwhile. */
     public void unbindFinished(IBinder t, Intent i, boolean again) { synchronized (svcs) { Svc s = (Svc) t; Bind b = s.bind(i); b.again = again; if (again && !b.conns.isEmpty() && svcs.get(s.n) == s) try { ask(s, b, true); } catch (RemoteException e) { } } }

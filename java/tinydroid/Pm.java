@@ -339,32 +339,16 @@ public abstract class Pm extends IPackageManager.Stub {
         return false;
     }
     /**
-     * Does this service need a process of its own? Those of which an app wants several at once do, each in one, as a browser does for its pages: they cannot share what there is
-     * once in a process. The code of such an app also looks which of its processes it is in, so its other services have the ones that they ask for, too. In any other app they work in
-     * the one that there is, and take less memory there.
+     * Does this service get a process of its own? If the manifest puts it into a second one in which there are only services. What is not a service may be talked to as if it
+     * were in the first one, so a process that has any of that stays a part of it.
      */
     boolean apart(ServiceInfo s) {
         String p = s.processName;
         if (main(p) || !s.packageName.equals(app.packageName)) return false;
-        // what is not a service may be talked to as if it were in this one
         for (PackageParser.Activity x : app.activities) if (p.equals(x.info.processName)) return false;
         for (PackageParser.Activity x : app.receivers) if (p.equals(x.info.processName)) return false;
         for (PackageParser.Provider x : app.providers) if (p.equals(x.info.processName)) return false;
-        return several();
-    }
-    private Boolean several;
-    /** Does the app want several services of a kind, each in a process of its own? */
-    private boolean several() {
-        if (several != null) return several;
-        HashMap<Class<?>, String> in = new HashMap<>();
-        for (PackageParser.Service x : app.services) if (!main(x.info.processName)) for (Class<?> k : kinds(x.info.name)) { String q = in.putIfAbsent(k, x.info.processName); if (q != null && !q.equals(x.info.processName)) return several = true; }
-        return several = false;
-    }
-    /** What a service of the app is, apart from being one */
-    private static java.util.List<Class<?>> kinds(String name) {
-        ArrayList<Class<?>> l = new ArrayList<>();
-        try { for (Class<?> k = Class.forName(name, false, Realm.classes()).getSuperclass(); k.getClassLoader() != Object.class.getClassLoader(); k = k.getSuperclass()) l.add(k); } catch (ClassNotFoundException | LinkageError e) { }
-        return l;
+        return true;
     }
     static boolean main(String proc) { return proc == null || proc.equals(get().app.applicationInfo.processName); }
 

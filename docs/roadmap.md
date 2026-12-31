@@ -17,7 +17,7 @@ Nothing here has a date.
 |---|---|
 | Notifications outside of the window of their app: on the home screen, or on the desktop of the computer | `java/tinydroid/Notes.java`, `Shade.java` |
 | Alarms and jobs run only while their app is open, because one app is alive at a time | `java/tinydroid/Misc.java`, `Jobs.java` |
-| Services that a manifest puts into a second process are not started | `java/tinydroid/Am.java` |
+| Services of a second process that also has activities or receivers are not started | `java/tinydroid/Am.java` |
 | `<queries>` in a manifest is not looked at: an app for Android 11 without `QUERY_ALL_PACKAGES` does not see the others | `sees` in `java/tinydroid/Pm.java` |
 | Debugger (JDWP) | `core/src/adb/`, `core/src/interp.rs` |
 | Camera, microphone, location, sensors | `java/tinydroid/Services.java`, `core/src/fw/bits.rs` |
