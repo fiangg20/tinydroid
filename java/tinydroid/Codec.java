@@ -22,14 +22,14 @@ import java.util.Map;
 
 /**
  * MediaCodec and MediaCodecList. Their native methods end up here, in static methods of
- * the same name: there are two decoders for pictures, for H.264 and H.265, and they are part of the runtime. Each
+ * the same name: there are decoders for pictures, for H.264, H.265, VP9 and AV1, and they are part of the runtime. Each
  * MediaCodec has a thread that feeds it, a few macroblocks at a time, and that hands
  * pictures to the surface when their time has come. Those for sound go from packet to packet.
  */
 public final class Codec implements Runnable {
     /** All decoders: the first ones are for pictures, the others for sound (Tune). */
-    private static final int FILMS = 2;
-    private static final String[] NAMES = { "OMX.tinydroid.avc.decoder", "OMX.tinydroid.hevc.decoder", "OMX.tinydroid.aac.decoder", "OMX.tinydroid.mp3.decoder", "OMX.tinydroid.vorbis.decoder", "OMX.tinydroid.raw.decoder", "OMX.tinydroid.flac.decoder", "OMX.tinydroid.opus.decoder" }, MIMES = { MediaFormat.MIMETYPE_VIDEO_AVC, MediaFormat.MIMETYPE_VIDEO_HEVC, MediaFormat.MIMETYPE_AUDIO_AAC, MediaFormat.MIMETYPE_AUDIO_MPEG, MediaFormat.MIMETYPE_AUDIO_VORBIS, MediaFormat.MIMETYPE_AUDIO_RAW, MediaFormat.MIMETYPE_AUDIO_FLAC, MediaFormat.MIMETYPE_AUDIO_OPUS };
+    private static final int FILMS = 4;
+    private static final String[] NAMES = { "OMX.tinydroid.avc.decoder", "OMX.tinydroid.hevc.decoder", "OMX.tinydroid.vp9.decoder", "OMX.tinydroid.av1.decoder", "OMX.tinydroid.aac.decoder", "OMX.tinydroid.mp3.decoder", "OMX.tinydroid.vorbis.decoder", "OMX.tinydroid.raw.decoder", "OMX.tinydroid.flac.decoder", "OMX.tinydroid.opus.decoder" }, MIMES = { MediaFormat.MIMETYPE_VIDEO_AVC, MediaFormat.MIMETYPE_VIDEO_HEVC, MediaFormat.MIMETYPE_VIDEO_VP9, /* not in every build */ av1() ? "video/av01" : "", MediaFormat.MIMETYPE_AUDIO_AAC, MediaFormat.MIMETYPE_AUDIO_MPEG, MediaFormat.MIMETYPE_AUDIO_VORBIS, MediaFormat.MIMETYPE_AUDIO_RAW, MediaFormat.MIMETYPE_AUDIO_FLAC, MediaFormat.MIMETYPE_AUDIO_OPUS };
     private static int find(String[] l, String s) { for (int i = 0; i < l.length; i++) if (l[i].equalsIgnoreCase(s)) return i; return -1; }
     /** Pictures ready for the app before it takes them; the decoder makes them when they are about to be shown. */
     private static final int AHEAD = 2;
@@ -43,8 +43,12 @@ public final class Codec implements Runnable {
     private static void log(MediaCodec c, String s) { android.util.Log.d("Codec", System.identityHashCode(c) % 1000 + " " + Thread.currentThread().getName() + ": " + s); }
 
     // ---- the decoder: core/src/fw/codec.rs ----
-    /** 0: H.264, 1: H.265 */
+    /** 0: H.264, 1: H.265, 2: VP9, 3: AV1 */
     static native long open(int kind);
+    /** Is there a decoder for AV1 in this build? */
+    private static native boolean av1();
+    /** Which of the decoders for pictures reads this kind; -1: none */
+    static int kind(String mime) { int k = find(MIMES, mime); return k < FILMS ? k : -1; }
     /** Were there parameter sets, and does it know everything that they ask for? 0: there were none, 1: yes, -1: no */
     static native int fits(long d);
     static native void close(long d);
@@ -439,7 +443,7 @@ public final class Codec implements Runnable {
     static String getCodecName(int i) { return NAMES[i]; }
     static String getCanonicalName(int i) { return NAMES[i]; }
     static int getAttributes(int i) { return i >= FILMS ? 4 : 2 | 8; /* from the vendor, as quick as hardware; those for sound are only software */ }
-    static String[] getSupportedTypes(int i) { return new String[] { MIMES[i] }; }
+    static String[] getSupportedTypes(int i) { return MIMES[i].isEmpty() ? new String[0] : new String[] { MIMES[i] }; }
     static int findCodecByName(String n) { return find(NAMES, n); }
     static Map<String, Object> native_getGlobalSettings() { return new HashMap<>(); }
     static MediaCodecInfo.CodecCapabilities getCodecCapabilities(int i, String type) throws ReflectiveOperationException {
@@ -452,10 +456,17 @@ public final class Codec implements Runnable {
             c.put(MediaFormat.KEY_MIME, MIMES[i]); c.put("max-channel-count", "8"); c.put("sample-rate-ranges", "7350,8000,11025,12000,16000,22050,24000,32000,44100,48000,64000,88200,96000"); c.put("bitrate-range", "1-21000000"); c.put("max-concurrent-instances", "32");
             return caps(l, new int[0], f, c);
         }
-        // ten bits are not among them: apps have their own ways for that
-        int[] p = i == 1 ? new int[] { MediaCodecInfo.CodecProfileLevel.HEVCProfileMain } : new int[] { MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline, MediaCodecInfo.CodecProfileLevel.AVCProfileMain, MediaCodecInfo.CodecProfileLevel.AVCProfileHigh, 0x10000, 0x80000 };
+        // H.264 with ten bits is not among them: apps have their own ways for that
+        int[][] profiles = { { MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline, MediaCodecInfo.CodecProfileLevel.AVCProfileMain, MediaCodecInfo.CodecProfileLevel.AVCProfileHigh, 0x10000, 0x80000 },
+            { MediaCodecInfo.CodecProfileLevel.HEVCProfileMain, MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10 },
+            { MediaCodecInfo.CodecProfileLevel.VP9Profile0, MediaCodecInfo.CodecProfileLevel.VP9Profile2 },
+            // Main with eight bits and with ten
+            { 1, 2 } };
+        // level 4.1 of each: pictures of 1920 x 1080
+        int level = new int[] { MediaCodecInfo.CodecProfileLevel.AVCLevel41, MediaCodecInfo.CodecProfileLevel.HEVCMainTierLevel41, MediaCodecInfo.CodecProfileLevel.VP9Level41, 0x200 }[i];
+        int[] p = profiles[i];
         MediaCodecInfo.CodecProfileLevel[] l = new MediaCodecInfo.CodecProfileLevel[p.length];
-        for (int k = 0; k < p.length; k++) { l[k] = new MediaCodecInfo.CodecProfileLevel(); l[k].profile = p[k]; l[k].level = i == 1 ? MediaCodecInfo.CodecProfileLevel.HEVCMainTierLevel41 : MediaCodecInfo.CodecProfileLevel.AVCLevel41; }
+        for (int k = 0; k < p.length; k++) { l[k] = new MediaCodecInfo.CodecProfileLevel(); l[k].profile = p[k]; l[k].level = level; }
         int[] colors = { MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Planar };
         Map<String, Object> f = new HashMap<>(), c = new HashMap<>();
         f.put(MediaFormat.KEY_MIME, MIMES[i]);

@@ -129,7 +129,7 @@ adb logcat</code></pre></div>
       <div class="lists">
         <div>
           <h3>What is there</h3>
-          <p>Apps made with Android's own views, Jetpack Compose, Flutter, React Native, web pages inside, or C and C++. OpenGL ES 3, video in H.264 and H.265, sound, files, the clipboard, split APKs and the network.</p>
+          <p>Apps made with Android's own views, Jetpack Compose, Flutter, React Native, web pages inside, or C and C++. OpenGL ES 3, video in H.264, H.265, VP9 and AV1, sound, files, the clipboard, split APKs and the network.</p>
           <p><a href={link('/docs/apps')}>All apps, with what was tried</a></p>
         </div>
         <div>

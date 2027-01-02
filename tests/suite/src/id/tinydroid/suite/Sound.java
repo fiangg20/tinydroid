@@ -147,7 +147,7 @@ class Sound {
         s.test("films with something wrong in them", () -> {
             // a file that is damaged is refused with an IOException, or gives what can be read of it; the app never falls, and nothing goes on for ever
             java.io.File f = new java.io.File(s.getCacheDir(), "damaged.film"); java.util.Random r = new java.util.Random(5); int opened = 0; java.nio.ByteBuffer b = java.nio.ByteBuffer.allocate(1 << 16);
-            for (int res : new int[] { R.raw.mkv_video, R.raw.mkv_live, R.raw.mp4_video, R.raw.hevc_video }) {
+            for (int res : new int[] { R.raw.mkv_video, R.raw.mkv_live, R.raw.mp4_video, R.raw.hevc_video, R.raw.hevc10_video, R.raw.vp9_video, R.raw.av1_video }) {
                 byte[] good; try (java.io.InputStream i = s.getResources().openRawResource(res)) { good = Suite.all(i); }
                 for (int k = 0; k < 400; k++) {
                     // most of what matters is at the beginning
@@ -174,7 +174,7 @@ class Sound {
         });
         s.test("pictures out of a video", () -> {
             // 80x48, held turned by 90 degrees, ten a second; what is left in the file is black, the other half is 7 lighter with each one; a sync sample every second
-            for (int clip : new int[] { R.raw.mp4_video, R.raw.hevc_video }) {
+            for (int clip : new int[] { R.raw.mp4_video, R.raw.hevc_video, R.raw.hevc10_video, R.raw.vp9_video, R.raw.av1_video }) {
             MediaMetadataRetriever r = new MediaMetadataRetriever(); try (AssetFileDescriptor a = s.getResources().openRawResourceFd(clip)) { r.setDataSource(a.getFileDescriptor(), a.getStartOffset(), a.getLength()); }
             eq(r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT), "30");
             java.util.function.Function<android.graphics.Bitmap, Integer> which = b -> { eq(b.getWidth() + "x" + b.getHeight(), "48x80"); eq((b.getPixel(24, 10) & 255) < 8, true); return Math.round((b.getPixel(24, 70) & 255) / 255f * 219 / 7); };
@@ -186,24 +186,49 @@ class Sound {
             r.release();
             }
         });
-        s.test("H.265", () -> {
-            // the same clip in H.265: said to be there, found by its name, 30 pictures in their order; the first is read before a surface is asked for
-            MediaCodecInfo info = null; for (MediaCodecInfo i : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) if (Arrays.asList(i.getSupportedTypes()).contains("video/hevc")) info = i;
-            MediaCodecInfo.CodecCapabilities p = info.getCapabilitiesForType("video/hevc"); eq(p.profileLevels.length + " " + p.profileLevels[0].profile, "1 " + MediaCodecInfo.CodecProfileLevel.HEVCProfileMain);
-            eq(p.getVideoCapabilities().areSizeAndRateSupported(1080, 1920, 60), true); eq(p.getVideoCapabilities().isSizeSupported(3840, 2160), false);
-            MediaExtractor e = new MediaExtractor(); e.setDataSource(s, Uri.parse("android.resource://" + s.getPackageName() + "/" + R.raw.hevc_video), null); MediaFormat f = e.getTrackFormat(0); eq(f.getString(MediaFormat.KEY_MIME) + " " + f.getInteger(MediaFormat.KEY_WIDTH) + " " + f.getInteger(MediaFormat.KEY_ROTATION), "video/hevc 80 90"); e.selectTrack(0);
-            eq(new MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(MediaFormat.createVideoFormat("video/hevc", 1080, 1920)), info.getName());
-            MediaCodec c = MediaCodec.createByCodecName(info.getName()); c.configure(f, null, null, 0); c.start(); MediaCodec.BufferInfo b = new MediaCodec.BufferInfo(); StringBuilder o = new StringBuilder(), w = new StringBuilder(); boolean in = true;
-            for (long till = System.nanoTime() + 5_000_000_000L; System.nanoTime() < till; ) {
-                int i = in ? c.dequeueInputBuffer(1000) : -1; if (i >= 0) { int n = e.readSampleData(c.getInputBuffer(i), 0); in = n >= 0; c.queueInputBuffer(i, 0, Math.max(n, 0), Math.max(e.getSampleTime(), 0), in ? 0 : MediaCodec.BUFFER_FLAG_END_OF_STREAM); e.advance(); }
-                int k = c.dequeueOutputBuffer(b, 1000); if (k < 0) continue;
-                if (b.size > 0) { java.nio.ByteBuffer y = c.getOutputBuffer(k); int light = Math.max(y.get(20 * 80 + 10) & 255, y.get(20 * 80 + 70) & 255); o.append(b.presentationTimeUs / 100000).append(':').append(Math.round((light - 16) / 7f)).append(' '); }
-                c.releaseOutputBuffer(k, false); if ((b.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break;
+        s.test("H.265, VP9 and AV1", () -> {
+            // the same clip in each, one of them with ten bits for a sample: said to be there, found by its name, 30 pictures in their order; the first is read before a surface is asked for
+            String[] mimes = { "video/hevc", "video/hevc", "video/x-vnd.on2.vp9", "video/av01" };
+            int[] clips = { R.raw.hevc_video, R.raw.hevc10_video, R.raw.vp9_video, R.raw.av1_video };
+            for (int which = 0; which < clips.length; which++) {
+                String mime = mimes[which];
+                MediaCodecInfo info = null; for (MediaCodecInfo i : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) if (Arrays.asList(i.getSupportedTypes()).contains(mime)) info = i;
+                // of each the first profile has the number 1: eight bits; the second one is that for ten
+                MediaCodecInfo.CodecCapabilities p = info.getCapabilitiesForType(mime); eq(mime + " " + p.profileLevels.length + " " + p.profileLevels[0].profile, mime + " 2 1");
+                eq(p.getVideoCapabilities().areSizeAndRateSupported(1080, 1920, 60), true); eq(p.getVideoCapabilities().isSizeSupported(3840, 2160), false);
+                MediaExtractor e = new MediaExtractor(); e.setDataSource(s, Uri.parse("android.resource://" + s.getPackageName() + "/" + clips[which]), null); MediaFormat f = e.getTrackFormat(0); eq(f.getString(MediaFormat.KEY_MIME) + " " + f.getInteger(MediaFormat.KEY_WIDTH) + " " + f.getInteger(MediaFormat.KEY_ROTATION), mime + " 80 90"); e.selectTrack(0);
+                eq(new MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(MediaFormat.createVideoFormat(mime, 1080, 1920)), info.getName());
+                MediaCodec c = MediaCodec.createByCodecName(info.getName()); c.configure(f, null, null, 0); c.start(); MediaCodec.BufferInfo b = new MediaCodec.BufferInfo(); StringBuilder o = new StringBuilder(), w = new StringBuilder(); boolean in = true;
+                for (long till = System.nanoTime() + 5_000_000_000L; System.nanoTime() < till; ) {
+                    int i = in ? c.dequeueInputBuffer(1000) : -1; if (i >= 0) { int n = e.readSampleData(c.getInputBuffer(i), 0); in = n >= 0; c.queueInputBuffer(i, 0, Math.max(n, 0), Math.max(e.getSampleTime(), 0), in ? 0 : MediaCodec.BUFFER_FLAG_END_OF_STREAM); e.advance(); }
+                    int k = c.dequeueOutputBuffer(b, 1000); if (k < 0) continue;
+                    if (b.size > 0) { java.nio.ByteBuffer y = c.getOutputBuffer(k); int light = Math.max(y.get(20 * 80 + 10) & 255, y.get(20 * 80 + 70) & 255); o.append(b.presentationTimeUs / 100000).append(':').append(Math.round((light - 16) / 7f)).append(' '); }
+                    c.releaseOutputBuffer(k, false); if ((b.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break;
+                }
+                for (int i = 0; i < 30; i++) w.append(i).append(':').append(i).append(' '); eq(mime + " " + o, mime + " " + w); c.release(); e.release();
             }
-            for (int i = 0; i < 30; i++) w.append(i).append(':').append(i).append(' '); eq(o.toString(), w.toString()); c.release(); e.release();
-            // ten bits for a sample: an app has to hear that this does not work, and then it takes its own decoder
-            MediaCodec t = MediaCodec.createDecoderByType("video/hevc"); MediaFormat m = MediaFormat.createVideoFormat("video/hevc", 64, 48); m.setByteBuffer("csd-0", java.nio.ByteBuffer.wrap(android.util.Base64.decode("AAAAAUABDAH//wIgAAADAJAAAAMAAAMAHpWYCQAAAAFCAQECIAAAAwCQAAADAAADAB6gIIMTZZWaryvAWgIAAAMAAgAAAwAUEAAAAAFEAcFz0Yk=", 0))); boolean no = false;
-            try { t.configure(m, null, null, 0); t.start(); } catch (IllegalStateException x) { no = true; } eq(no, true); t.release();
+        });
+        s.test("VP9 and AV1 in a player", () -> {
+            // to a surface, one second from the end; VP9 also as WebM has it, here written as the camera saw it
+            for (int clip : new int[] { R.raw.vp9_video, R.raw.vp9_video_webm, R.raw.av1_video, R.raw.hevc10_video }) {
+                android.graphics.SurfaceTexture st = new android.graphics.SurfaceTexture(false); android.view.Surface to = new android.view.Surface(st);
+                MediaPlayer p = new MediaPlayer(); try (AssetFileDescriptor a = s.getResources().openRawResourceFd(clip)) { p.setDataSource(a.getFileDescriptor(), a.getStartOffset(), a.getLength()); }
+                p.setSurface(to); p.prepare(); near(p.getDuration(), 3000, 150); eq(p.getVideoWidth() + "x" + p.getVideoHeight(), clip == R.raw.vp9_video_webm ? "80x48" : "48x80");
+                CountDownLatch done = new CountDownLatch(1), seen = new CountDownLatch(1); p.setOnCompletionListener(x -> done.countDown()); p.setOnInfoListener((x, w, y) -> { if (w == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) seen.countDown(); return true; });
+                p.seekTo(2000); p.start(); eq(done.await(8, TimeUnit.SECONDS), true); eq(seen.await(1, TimeUnit.SECONDS), true); p.release(); to.release(); st.release();
+            }
+        });
+        s.test("HE-AAC", () -> {
+            // what only the packets say: twice the rate of the configuration (SBR) and a second channel (PS)
+            MediaPlayer p = MediaPlayer.create(s, R.raw.heaac_stereo); near(p.getDuration(), 700, 120); CountDownLatch done = new CountDownLatch(1); p.setOnCompletionListener(x -> done.countDown()); p.start(); eq(done.await(5, TimeUnit.SECONDS), true); p.release();
+            MediaExtractor e = new MediaExtractor(); try (AssetFileDescriptor a = s.getResources().openRawResourceFd(R.raw.heaac_stereo)) { e.setDataSource(a.getFileDescriptor(), a.getStartOffset(), a.getLength()); } e.selectTrack(0);
+            MediaCodec c = MediaCodec.createDecoderByType("audio/mp4a-latm"); c.configure(e.getTrackFormat(0), null, null, 0); c.start(); MediaCodec.BufferInfo b = new MediaCodec.BufferInfo(); MediaFormat f = null; int got = 0; boolean in = true;
+            for (long till = System.nanoTime() + 5_000_000_000L; System.nanoTime() < till; ) {
+                if (in) { int i = c.dequeueInputBuffer(10000); if (i >= 0) { int n = e.readSampleData(c.getInputBuffer(i), 0); in = n >= 0; c.queueInputBuffer(i, 0, Math.max(n, 0), Math.max(e.getSampleTime(), 0), in ? 0 : MediaCodec.BUFFER_FLAG_END_OF_STREAM); e.advance(); } }
+                int i = c.dequeueOutputBuffer(b, 10000); if (i == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) f = c.getOutputFormat(); if (i < 0) continue;
+                got += b.size; c.releaseOutputBuffer(i, false); if ((b.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break;
+            }
+            eq(f.getInteger(MediaFormat.KEY_SAMPLE_RATE) + " " + f.getInteger(MediaFormat.KEY_CHANNEL_COUNT), "44100 2"); near(got / 4 * 1000L / 44100, 700, 150); c.release(); e.release();
         });
         s.test("a codec that is flushed while somebody waits for it", () -> {
             MediaCodec c = MediaCodec.createDecoderByType("video/avc"); c.configure(MediaFormat.createVideoFormat("video/avc", 64, 48), null, null, 0); c.start();
