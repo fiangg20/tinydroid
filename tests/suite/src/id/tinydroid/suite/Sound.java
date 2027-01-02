@@ -213,9 +213,11 @@ class Sound {
             for (int clip : new int[] { R.raw.vp9_video, R.raw.vp9_video_webm, R.raw.av1_video, R.raw.hevc10_video }) {
                 android.graphics.SurfaceTexture st = new android.graphics.SurfaceTexture(false); android.view.Surface to = new android.view.Surface(st);
                 MediaPlayer p = new MediaPlayer(); try (AssetFileDescriptor a = s.getResources().openRawResourceFd(clip)) { p.setDataSource(a.getFileDescriptor(), a.getStartOffset(), a.getLength()); }
-                p.setSurface(to); p.prepare(); near(p.getDuration(), 3000, 150); eq(p.getVideoWidth() + "x" + p.getVideoHeight(), clip == R.raw.vp9_video_webm ? "80x48" : "48x80");
+                // listening from before it is made ready: the first picture is shown as soon as it is, also when nothing plays yet
                 CountDownLatch done = new CountDownLatch(1), seen = new CountDownLatch(1); p.setOnCompletionListener(x -> done.countDown()); p.setOnInfoListener((x, w, y) -> { if (w == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) seen.countDown(); return true; });
-                p.seekTo(2000); p.start(); eq(done.await(8, TimeUnit.SECONDS), true); eq(seen.await(1, TimeUnit.SECONDS), true); p.release(); to.release(); st.release();
+                p.setSurface(to); p.prepare(); near(p.getDuration(), 3000, 150); eq(p.getVideoWidth() + "x" + p.getVideoHeight(), clip == R.raw.vp9_video_webm ? "80x48" : "48x80");
+                String name = s.getResources().getResourceEntryName(clip);
+                p.seekTo(2000); p.start(); eq(name + " ends " + done.await(8, TimeUnit.SECONDS), name + " ends true"); eq(name + " shows " + seen.await(1, TimeUnit.SECONDS), name + " shows true"); p.release(); to.release(); st.release();
             }
         });
         s.test("HE-AAC", () -> {
