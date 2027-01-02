@@ -405,7 +405,7 @@ pub trait Prog {
     /// For its input: how much was taken, None if it reads no more
     fn put(&mut self, b: &[u8]) -> Option<usize>;
     fn shut(&mut self);
-    /// For one at a terminal: keys that it has asked for (1), a new size (2), a signal (3). For any: a signal for it alone (4), and a piece of `adb::kin` (7). For one with further
+    /// For one at a terminal: keys that it has asked for (1), a new size (2), a signal (3). For any: a signal for it alone (4), and a piece of `adb::kin` (7), whether it is stopped (8). For one with further
     /// descriptors: what comes on one of them (16 and which one), nothing at its end. False: later
     fn tell(&mut self, kind: u8, b: &[u8]) -> bool;
     /// What it has written, on output 0 or errors 1; None: nothing will come any more. Output 0 has pieces, each with a word in front, its length and on top of that what it is: for the

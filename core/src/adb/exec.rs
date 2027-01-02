@@ -366,7 +366,11 @@ async fn serve(cx: Cx, path: String, cwd: String, args: Vec<String>, env: Vec<St
     };
     let mut feeds: Vec<_> = inputs.into_iter().map(|i| (i, Some(Box::pin(feed(i))))).collect();
     let (mut input, mut o, mut e, mut keys) = (Some(Box::pin(input)), Some(Box::pin(out)), Some(Box::pin(errors)), Box::pin(keys));
+    let mut stopped = false;
     std::future::poll_fn(|w| {
+        // (Ctrl-Z, or `fg` and `bg` after it: the program itself has to hear of it)
+        let halt = cx.0.halt.get();
+        if halt != stopped && r.borrow_mut().tell(8, &[halt as u8]) { stopped = halt; }
         if let Some(t) = &t {
             let now = t.p.size.get();
             if size != Some(now) && r.borrow_mut().tell(2, &now.map(u16::to_le_bytes).concat()) { size = Some(now); }

@@ -11,6 +11,7 @@ pub mod effects;
 pub mod gl;
 pub mod glmath;
 pub mod media;
+mod matroska;
 pub mod graphics;
 pub mod ledger;
 pub mod input;

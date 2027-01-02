@@ -28,6 +28,20 @@ public abstract class Pages extends Service {
             };
         }
     }
+    /** Started and not bound to: it says in a file where it is */
+    public static class Far extends Service {
+        @Override public IBinder onBind(Intent i) { return null; }
+        @Override public int onStartCommand(Intent i, int flags, int id) {
+            int me = android.os.Process.myPid();
+            java.io.File f = new java.io.File(getFilesDir(), "far"), half = new java.io.File(getFilesDir(), "far.new");
+            try {
+                String proc = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("/proc/" + me + "/cmdline"))).trim();
+                java.nio.file.Files.write(half.toPath(), (me + " " + proc).getBytes());
+            } catch (java.io.IOException e) { throw new IllegalStateException(e); }
+            half.renameTo(f);
+            return START_NOT_STICKY;
+        }
+    }
     static { System.loadLibrary("pages"); }
     /** What is there once in a process: how many services were made in it, and how often this was called, with the number of the process as a thread of the library sees it. */
     static int made; static native int count(); static native int keys(boolean hold); static native int variable(int to); static native long room(); static native boolean there(long at); static native boolean paint(Surface s, int color); static native int kill(int pid, int sig);
@@ -90,6 +104,14 @@ public abstract class Pages extends Service {
     }
 
     static void all(Suite s) {
+        s.test("a service that is started in a second process", () -> {
+            java.io.File f = new java.io.File(s.getFilesDir(), "far"); f.delete();
+            Suite.eq(s.startService(new Intent(s, Far.class)), new ComponentName(s, Far.class));
+            for (int i = 0; i < 1000 && !f.exists(); i++) SystemClock.sleep(10);
+            String[] w = new String(java.nio.file.Files.readAllBytes(f.toPath())).split(" ");
+            int pid = Integer.parseInt(w[0]); Suite.eq(pid != android.os.Process.myPid(), true); Suite.eq(w[1], s.getPackageName() + ":far");
+            Suite.eq(s.stopService(new Intent(s, Far.class)), true); android.os.Process.killProcess(pid); f.delete();
+        });
         s.test("services with a process of their own", () -> {
             Locale was = Locale.getDefault(); Looper main = Looper.getMainLooper(); Thread.UncaughtExceptionHandler falls = Thread.getDefaultUncaughtExceptionHandler(); int me = android.os.Process.myPid();
             Locale.setDefault(new Locale("nl", "BE"));

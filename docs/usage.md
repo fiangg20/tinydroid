@@ -252,14 +252,14 @@ To measure yourself, build Tinydroid and run `python3 tests/perf/memory.py`, or 
 
 - One app at a time. Nothing goes on in the background: jobs and alarms run while their app is open. So does what it notifies about: a dot beside the clock says that there is something, and pulling at the status bar shows it. A tool that drives an app from an app of its own does not work here for the same reason.
 - Games with an anti-cheat that checks what they run on are not supported.
-- An app has one process. A service that its manifest puts into a second one is not started; if the app binds to it, it runs in the same process. Only an app that wants several services of a kind at once, as Firefox does for its pages, gets something like a process for each.
+- Services that the manifest puts into a second process get one of their own, inside the same program: each takes memory for its classes and its `Application`. A second process that also has activities, receivers or providers is part of the first one, and a service there is only there for whoever binds to it.
 - Keyboards and wallpapers that apps bring along are not used.
-- Programs in a terminal app: Ctrl-Z does nothing, and what is left running in the background ends with the app.
+- Job control: the shell of the system can stop a command with Ctrl-Z and go on with it with `fg` or `bg`. A line that may change the shell itself (a loop, a variable, `cd`) cannot be stopped, and in a shell that an app brings along Ctrl-Z does nothing. What is left running in the background ends with the app.
 - Native code only for arm64-v8a.
 - No camera, microphone, location, sensors, Bluetooth, NFC, USB or telephone, and no app can record the screen.
-- Video: H.264 and H.265 with 8 bits. VP9, AV1 and others only if the app brings a decoder. The built-in player does not open MKV and WebM.
+- Video: H.264 and H.265 with 8 bits. VP9, AV1 and others only if the app brings a decoder. The built-in player opens MKV and WebM, and of a file from the net only once all of it is there; packed or encrypted tracks in them are left out.
 - Sound: AAC, MP3, Ogg Vorbis, Opus, FLAC and WAV. HE-AAC plays without its high frequencies.
-- Without a graphics card OpenGL ES 1.1 to 3.0 is drawn by the processor. That is fine for 2D games and too slow for heavy 3D games. ASTC textures need a card.
+- Without a graphics card OpenGL ES 1.1 to 3.0 is drawn by the processor. That is fine for 2D games and too slow for heavy 3D games.
 - Chinese, Japanese, Arabic, Hindi and other scripts are drawn with the fonts of the computer. Where it has none for a script, boxes stand in for the letters.
 - No debugger.
 - What an app prints becomes a PDF file in the folder with the downloads.

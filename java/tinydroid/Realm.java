@@ -28,8 +28,8 @@ import sun.security.jca.ProviderList;
 import sun.security.jca.Providers;
 
 /**
- * A process for services of which an app wants several at once, each in one of its own: the pages of a browser. What they have once in a process they would take from each other
- * in a single one. Each gets a main thread, an Application, classes and native libraries (core/src/realm.rs); the platform and its services are the same for all. What goes from one
+ * A second process of an app, for the services that its manifest puts there: the pages of a browser, a service for push messages. What a process has once, the two would take from
+ * each other in a single one. Each gets a main thread, an Application, classes and native libraries (core/src/realm.rs); the platform and its services are the same for all. What goes from one
  * to another goes through parcels, to threads of whoever is asked, as between two processes.
  */
 final class Realm {

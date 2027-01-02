@@ -220,7 +220,7 @@ pub fn be(m: impl FnOnce(&[String]) -> Result<tinydroid_core::machine::Machine, 
     }
     // everything has pieces, see `Prog::get`
     let say = |kind: u8, b: &[u8]| { let mut w = std::io::stdout().lock(); w.write_all(&((kind as u32) << 24 | b.len() as u32).to_le_bytes()).and_then(|_| w.write_all(b)).and_then(|_| w.flush()) };
-    let (mut asked, mut left) = (false, false);
+    let (mut asked, mut left, mut stopped) = (false, false, false);
     // (its input belongs to the program alone, or nobody could see its end)
     let [i, o, e] = q;
     drop(i);
@@ -235,6 +235,14 @@ pub fn be(m: impl FnOnce(&[String]) -> Result<tinydroid_core::machine::Machine, 
     kin.hear(&mut m.vm.ext.files, p.open.as_bytes());
     tinydroid_core::a64::proc::program(&mut m.vm, &p)?;
     loop {
+        // (stopped by Ctrl-Z: nothing of it goes on, and it listens only for that to end)
+        TOLD.lock().unwrap().retain(|(kind, b)| { if *kind == 8 { stopped = b.first() == Some(&1); } *kind != 8 });
+        if stopped {
+            #[cfg(unix)]
+            if std::os::unix::process::parent_id() != parent { std::process::exit(137); }
+            sock::rest(20_000_000);
+            continue;
+        }
         let d = m.step(20_000_000);
         // `hear` does not see the end of the pipe as long as there is something in front of it that the program does not read
         #[cfg(unix)]

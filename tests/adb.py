@@ -297,10 +297,29 @@ def shell(d):
     d.eq('run-as: files', d.out(f"run-as {DEV} sh -c 'echo one > files/a; cat files/a; ls /data/data/{DEV}/files'"), 'one\na'); d.says('run-as: input', 0, '^3$', 'shell', f"printf 'a\nb\nc\n' | run-as {DEV} sh -c 'cat > files/b; wc -l < files/b'")
     d.eq('run-as: a shell that reads commands', d.a('shell', f'run-as {DEV}', input=b'id -u\ncat files/a\nexit 3\n'), (3, '10085\none'))
     d.eq('run-as: at a terminal, and back', ' '.join(re.findall('u\\d+', d.raw('shell', '-tt', input=f'echo u$(id -u)\nrun-as {DEV}\necho u$(id -u)\nexit\necho u$(id -u)\nexit\n'.encode()).stdout.decode())), 'u2000 u10085 u2000')
+    # job control: keys go one after the other, as from a person
+    def typed(*keys):
+        p = subprocess.Popen([d.adb, '-s', d.name, 'shell', '-tt'], env=d.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        for k in keys:
+            if isinstance(k, (int, float)): time.sleep(k)
+            else: time.sleep(1); p.stdin.write(k); p.stdin.flush()
+        return p.communicate(timeout=30)[0].decode(errors='replace')
+    s = typed(b'sleep 30\n', b'\x1a', b'jobs\n', b'bg\n', b'jobs\n', b'fg\n', b'\x03', b'echo left $?\n', b'exit\n')
+    d.like('Ctrl-Z stops a command', r'\[1\]  Stopped  sleep 30', s); d.like('bg lets it go on', r'\[1\]  Running  sleep 30', s); d.like('fg brings it back, and Ctrl-C ends it', '^left 130', s)
+    s = typed(b"sh -c 'sleep 3; echo x > /data/local/tmp/z'\n", b'\x1a', 4, b'[ -e /data/local/tmp/z ] || echo no""t yet\n', b'fg\n', 1, b'cat /data/local/tmp/z; rm /data/local/tmp/z\n', b'exit\n')
+    d.like('what is stopped does not go on', '^not yet', s); d.like('and goes on after fg', '^x', s)
+    s = typed(b'sleep 2\n', b'\x1a', b'bg\n', 3, b'\n', b'fg\n', b'exit\n')
+    d.like('one in the background says when it is done', r'\[1\]  Done  sleep 2', s); d.like('and is gone then', 'fg: no such job', s)
     d.says('run-as: over when it is over', 1, 'Permission denied', 'shell', f'run-as {DEV} true; cat /data/data/{DEV}/files/a'); d.says('run-as: not another app', 1, 'Permission denied', 'shell', f'run-as {DEV} ls /data/data/{REL}')
     d.says('run-as: a released app', 1, f'^run-as: package not debuggable: {REL}$', 'shell', f'run-as {REL} ls'); d.says('run-as: the home screen', 1, f'^run-as: package not debuggable: {HOME}$', 'shell', f'run-as {HOME} ls'); d.says('run-as: nobody', 1, '^run-as: unknown package: no.such$', 'shell', 'run-as no.such ls')
     # a program of our own is the same user
     if shutil.which('clang') and shutil.which('ld.lld'):
+        # a program with a process of its own is stopped too
+        c = f'{d.dir}/s.c'; open(c, 'w').write('int open(const char *, int, ...); unsigned sleep(unsigned); extern void exit(int); void _start(void) { sleep(3); open("/data/local/tmp/made", 65, 0644); exit(0); }')
+        subprocess.run(['clang', '--target=aarch64-linux-android30', '-O2', '-fPIC', '-pie', '-Wl,-e,_start,--dynamic-linker=/system/bin/linker64', '-nostdlib', '-fuse-ld=lld', '-o', f'{d.dir}/s', c, f'{d.args[2]}/system/lib64/libc.so'], check=True)
+        d.a('push', f'{d.dir}/s', '/data/local/tmp/s'); d.sh('chmod 755 /data/local/tmp/s')
+        s = typed(b'/data/local/tmp/s\n', b'\x1a', 4, b'[ -e /data/local/tmp/made ] || echo no""t yet\n', b'fg\n', 2, b'[ -e /data/local/tmp/made ] && echo ma""de it; rm /data/local/tmp/made /data/local/tmp/s\n', b'exit\n')
+        d.like('a stopped program does not go on', '^not yet', s); d.like('and goes on after fg', '^made it', s)
         c = f'{d.dir}/p.c'; open(c, 'w').write('int open(const char *, int, ...); int getuid(void); int printf(const char *, ...); int main(int n, char **a) { for (int i = 1; i < n; i++) printf("%d ", open(a[i], 0) >= 0); printf("%d\\n", getuid()); return 0; } extern void exit(int); void _start(void) { __asm__("mov x0, sp\\n b go"); } void go(long *s) { exit(main(*s, (char **) (s + 1))); }')
         L = f'{d.args[2]}/system/lib64/libc.so'; r = subprocess.run(['clang', '--target=aarch64-linux-android30', '-O2', '-fPIC', '-pie', '-Wl,-e,_start,--dynamic-linker=/system/bin/linker64', '-nostdlib', '-fuse-ld=lld', '-o', f'{d.dir}/p', c, L], capture_output=True, text=True)
         d.eq('a program is built', r.returncode, 0) if r.returncode else None
