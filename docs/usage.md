@@ -257,8 +257,8 @@ To measure yourself, build Tinydroid and run `python3 tests/perf/memory.py`, or 
 - Job control: the shell of the system can stop a command with Ctrl-Z and go on with it with `fg` or `bg`. A line that may change the shell itself (a loop, a variable, `cd`) cannot be stopped, and in a shell that an app brings along Ctrl-Z does nothing. What is left running in the background ends with the app.
 - Native code only for arm64-v8a.
 - No camera, microphone, location, sensors, Bluetooth, NFC, USB or telephone, and no app can record the screen.
-- Video: H.264 and H.265 with 8 bits. VP9, AV1 and others only if the app brings a decoder. The built-in player opens MKV and WebM, and of a file from the net only once all of it is there; packed or encrypted tracks in them are left out.
-- Sound: AAC, MP3, Ogg Vorbis, Opus, FLAC and WAV. HE-AAC plays without its high frequencies.
+- Video: H.264 with 8 bits, H.265 and VP9 with up to 10 bits, AV1 with up to 10 bits except in the browser. 10 bits are shown as 8. Others only if the app brings a decoder. H.265 with 10 bits, VP9 and AV1 take more of the processor and of memory than the rest. The built-in player opens MKV and WebM, and of a file from the net only once all of it is there; packed or encrypted tracks in them are left out.
+- Sound: AAC (HE-AAC too), MP3, Ogg Vorbis, Opus, FLAC and WAV.
 - Without a graphics card OpenGL ES 1.1 to 3.0 is drawn by the processor. That is fine for 2D games and too slow for heavy 3D games.
 - Chinese, Japanese, Arabic, Hindi and other scripts are drawn with the fonts of the computer. Where it has none for a script, boxes stand in for the letters.
 - No debugger.
@@ -269,4 +269,4 @@ To measure yourself, build Tinydroid and run `python3 tests/perf/memory.py`, or 
 
 ## Patents
 
-Tinydroid contains decoders for H.264, H.265 and AAC. In some countries patents of others may cover these standards. The license grants rights only to patents of the contributors. Whoever distributes or sells Tinydroid has to find out for themselves whether a licence is needed.
+Tinydroid contains decoders for H.264, H.265, VP9, AV1 and AAC. In some countries patents of others may cover these standards. The license grants rights only to patents of the contributors. Whoever distributes or sells Tinydroid has to find out for themselves whether a licence is needed.

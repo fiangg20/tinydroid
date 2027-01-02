@@ -36,12 +36,19 @@ The program is the file tinydroid (Linux), the file whose name begins with tinyd
   SQLite 3.55.0, https://sqlite.org
       The authors have dedicated the code to the public domain (https://sqlite.org/copyright.html).
 
-  symphonia-core 0.5.5 and symphonia-codec-aac 0.5.5, https://github.com/pdeljanov/Symphonia
-      Copyright (c) 2019-2022 The Project Symphonia Developers.
-      The AAC decoder was ported and relicensed from the NihAV project with permission from the
-        original author, Kostya Shishkov.
-    Licence: [MPL-2.0]. The source code of these two libraries is available under the same licence;
-             see part 5.
+  rusty_aac 2.3.1, https://github.com/Remade-With-Rust/remade_ffmpeg_rs
+      Copyright 2026 Mata Network
+    Licence: [Apache-2.0]
+
+  rusty_vp9 0.4.0, https://github.com/Remade-With-Rust/remade_ffmpeg_rs
+      Copyright 2026 Mata Network
+      Parts are a port of libvpx: Copyright (c) 2010, The WebM Project authors [BSD-3-Clause]
+    Licence: [Apache-2.0]
+
+  rusty_h265 1.0.0 and rusty_h265-accel 1.0.0, https://github.com/Remade-With-Rust/rusty_h265
+      Copyright 2026 Mata Network
+      Code is transcribed from the HM reference software: Copyright (c) ITU/ISO/IEC [BSD-3-Clause]
+    Licence: [Apache-2.0]
 
   miniz_oxide 0.8.9, https://github.com/Frommi/miniz_oxide
       Copyright 2013-2014 RAD Game Tools and Valve Software
@@ -66,26 +73,6 @@ The program is the file tinydroid (Linux), the file whose name begins with tinyd
       Copyright (C) Jonas Schievink <jonasschievink@gmail.com>
     Licence: 0BSD, MIT or Apache-2.0; used under [Apache-2.0]
 
-  arrayvec 0.7.9, https://github.com/bluss/arrayvec
-      Copyright (c) Ulrik Sverdrup "bluss" 2015-2023
-    Licence: MIT or Apache-2.0; used under [Apache-2.0]
-
-  bitflags 1.3.2, https://github.com/bitflags/bitflags
-      Copyright (c) 2014 The Rust Project Developers
-    Licence: MIT or Apache-2.0; used under [Apache-2.0]
-
-  bytemuck 1.25.2, https://github.com/Lokathor/bytemuck
-      Copyright (c) 2019 Daniel "Lokathor" Gee.
-    Licence: Zlib, Apache-2.0 or MIT; used under [Apache-2.0]
-
-  lazy_static 1.5.1, https://github.com/rust-lang-nursery/lazy-static.rs
-      By Marvin Löbel; the package names no holder.
-    Licence: MIT or Apache-2.0; used under [Apache-2.0]
-
-  log 0.4.35, https://github.com/rust-lang/log
-      Copyright (c) 2014 The Rust Project Developers
-    Licence: MIT or Apache-2.0; used under [Apache-2.0]
-
   quick-error 2.0.1, https://github.com/tailhook/quick-error
       Copyright (c) 2015 The quick-error Developers
     Licence: MIT or Apache-2.0; used under [Apache-2.0]
@@ -109,26 +96,105 @@ The program is the file tinydroid (Linux), the file whose name begins with tinyd
         Microsystems: [Sun]
 
 
-1.2  Only in the Linux version
-------------------------------
+1.2  In the Linux and Windows versions
+--------------------------------------
+
+  rav1d 1.1.1, commit 570ea3b, https://github.com/memorysafety/rav1d
+      A port of dav1d to Rust.
+      Copyright (c) 2018-2019, VideoLAN and dav1d authors
+      Copyright (c) 2023-2024, VideoLAN, dav1d authors, and Internet Security Research Group
+    Licence: [BSD-2-Clause]
+
+  Libraries that rav1d uses:
+
+  assert_matches 1.5.0, https://github.com/murarth/assert_matches
+      Copyright (c) 2016 Murarth
+    Licence: MIT or Apache-2.0; used under [Apache-2.0]
+
+  atomig 0.4.3, https://github.com/LukasKalbertodt/atomig
+      Copyright (c) 2016 Project Developers
+    Licence: MIT or Apache-2.0; used under [Apache-2.0]
+
+  av-data 0.4.4, https://github.com/rust-av/av-data
+      Copyright (c) 2017 Luca Barbato
+    Licence: [MIT]
+
+  bitflags 2.13.4, https://github.com/bitflags/bitflags
+      Copyright (c) 2014 The Rust Project Developers
+    Licence: MIT or Apache-2.0; used under [Apache-2.0]
+
+  byte-slice-cast 1.2.3, https://github.com/sdroege/byte-slice-cast
+      Copyright (c) 2017 Sebastian Dröge
+    Licence: [MIT]
+
+  byteorder 1.5.1, https://github.com/BurntSushi/byteorder
+      Copyright (c) 2015 Andrew Gallant
+    Licence: Unlicense or MIT; used under [MIT]
+
+  bytes 1.12.2, https://github.com/tokio-rs/bytes
+      Copyright (c) 2018 Carl Lerche
+    Licence: [MIT]
+
+  cfg-if 1.0.5, https://github.com/rust-lang/cfg-if
+      Copyright (c) 2014 Alex Crichton
+    Licence: MIT or Apache-2.0; used under [Apache-2.0]
 
   libc 0.2.192, https://github.com/rust-lang/libc
       Copyright (c) The Rust Project Developers
     Licence: MIT or Apache-2.0; used under [Apache-2.0]
 
+  num-bigint 0.4.8, num-integer 0.1.47, num-rational 0.4.2 and num-traits 0.2.19,
+      https://github.com/rust-num
+      Copyright (c) 2014 The Rust Project Developers
+    Licence: MIT or Apache-2.0; used under [Apache-2.0]
+
+  parking_lot 0.12.5, parking_lot_core 0.9.12 and lock_api 0.4.14,
+      https://github.com/Amanieu/parking_lot
+      Copyright (c) 2016 The Rust Project Developers
+    Licence: MIT or Apache-2.0; used under [Apache-2.0]
+
+  raw-cpuid 11.6.0, https://github.com/gz/rust-cpuid
+      Copyright (c) 2015 Gerd Zellweger
+    Licence: [MIT]
+
+  scopeguard 1.2.0, https://github.com/bluss/scopeguard
+      Copyright (c) 2016-2019 Ulrik Sverdrup "bluss" and scopeguard developers
+    Licence: MIT or Apache-2.0; used under [Apache-2.0]
+
+  smallvec 1.16.8, https://github.com/servo/rust-smallvec
+      Copyright (c) 2018 The Servo Project Developers
+    Licence: MIT or Apache-2.0; used under [Apache-2.0]
+
+  static_assertions 1.1.0, https://github.com/nvzqz/static-assertions-rs
+      Copyright (c) 2017 Nikolai Vazquez
+    Licence: MIT or Apache-2.0; used under [Apache-2.0]
+
+  strum 0.26.3, https://github.com/Peternator7/strum
+      Copyright (c) 2019 Peter Glotfelty
+    Licence: [MIT]
+
+  to_method 1.1.0, https://github.com/muvlon/to_method
+      By muvlon.
+    Licence: CC0 1.0, a dedication to the public domain
+      (https://creativecommons.org/publicdomain/zero/1.0/)
+
+  zerocopy 0.7.35, https://github.com/google/zerocopy
+      Copyright 2019-2023 The Fuchsia Authors
+    Licence: BSD-2-Clause, Apache-2.0 or MIT; used under [Apache-2.0]
+
+
+1.3  Only in the Linux version
+------------------------------
+
   The program uses the C library of the system on which it runs. That library is not delivered with
   it.
 
-1.3  Only in the Windows version
+1.4  Only in the Windows version
 --------------------------------
 
   dlmalloc 0.2.13, https://github.com/alexcrichton/dlmalloc-rs
       Copyright (c) 2014 Alex Crichton
       It is a translation of malloc by Doug Lea, which is in the public domain.
-    Licence: MIT or Apache-2.0; used under [Apache-2.0]
-
-  cfg-if 1.0.5, https://github.com/rust-lang/cfg-if
-      Copyright (c) 2014 Alex Crichton
     Licence: MIT or Apache-2.0; used under [Apache-2.0]
 
   windows-sys 0.61.2 and windows-link 0.2.1, https://github.com/microsoft/windows-rs
@@ -916,10 +982,6 @@ Part 5  Where the source code is
 ====================================================================================================
 
   Tinydroid: in the repository from which this file comes.
-
-  Symphonia (MPL-2.0): https://crates.io/crates/symphonia-core/0.5.5 and
-    https://crates.io/crates/symphonia-codec-aac/0.5.5, or https://github.com/pdeljanov/Symphonia.
-    It is used unchanged.
 
   OpenJDK classes (GPL-2.0 with Classpath exception): the folder ojluni/src/main of the project
     platform/libcore of Android, tag android-11.0.0_r1, with the licence and the files that say how

@@ -295,13 +295,13 @@ Games may use the graphics card of the PC: `--gl gpu`, or the settings. Without 
 
 ## Video and sound
 
-H.264 and H.265 (8 bits, progressive) are decoded in `core/src/h264` and `core/src/h265`, with common parts in `video.rs`. They are announced as codecs of the device (`Codec.java`). For AV1 and VP9, apps have to bring a decoder of their own, which runs through the translator. Video with 10 bits is refused when the codec starts, so that the app can choose another decoder.
+H.264 and H.265 (8 bits, progressive) are decoded in `core/src/h264` and `core/src/h265`, with common parts in `video.rs`. They are announced as codecs of the device (`Codec.java`). VP9, AV1 and H.265 with 10 bits are decoded by crates (`soft.rs`: rusty_vp9, rav1d, rusty_h265). These decode a packet when it comes and make no promises, and their pictures keep the upper 8 bits. rav1d does not build for wasm, so the browser has no AV1. It is taken from a commit of its repository: the last release, 1.1.0, ends the program on many damaged streams.
 
 A frame is a promise. The decoder first reads only the headers, to know which frames there are and in what order, and makes the contents just before somebody looks. A player that asks for eleven frames in advance gets eleven promises, not nine megabytes.
 
 Video players often put the planes of a picture into textures and compute the colours in a shader, which costs more than one core without a graphics card. A texture that is filled from the planes of a decoded picture points to that picture instead of copying it. If the finished frame turns out to be one upright rectangle that covers everything, it is replaced by that picture (`only`, `planes` in `gl/show.rs`). What the shader means is found out by trying it on sixteen colours.
 
-Sound files are decoded in `core/src/sound` (MP3, Vorbis, Opus, FLAC, WAV; AAC by Symphonia), a piece at a time. `fw/audio.rs` mixes what all tracks have. OpenSL ES and AAudio are on top of the same mixer (`a64/sound.rs`).
+Sound files are decoded in `core/src/sound` (MP3, Vorbis, Opus, FLAC, WAV; AAC by rusty_aac), a piece at a time. `fw/audio.rs` mixes what all tracks have. OpenSL ES and AAudio are on top of the same mixer (`a64/sound.rs`).
 
 ## Game mode
 

@@ -112,7 +112,7 @@ impl Packets {
     }
     pub fn reset(&mut self) { self.out.clear(); match &mut self.d { Kind::Raw | Kind::Flac(_) => {} Kind::Opus(o) => o.reset(), Kind::Mp3(m) => { if let Some(m) = m { m.reset(); } } Kind::Vorbis(v) => v.reset(), Kind::Aac(d) => { if let Some(d) = d { d.reset(); } } } }
 }
-fn aac(d: &mut super::media::Aac, p: &[u8], out: &mut Vec<i16>) { let n = out.len(); out.resize(n + 4096, 0); let k = d.decode(p, &mut out[n..]); out.truncate(n + k); }
+fn aac(d: &mut super::media::Aac, p: &[u8], out: &mut Vec<i16>) { let n = out.len(); /* 2048 for each ear, and a packet can have four blocks */ out.resize(n + 16384, 0); let k = d.decode(p, &mut out[n..]); out.truncate(n + k); }
 fn packets(h: i64) -> &'static mut Packets { unsafe { &mut *(h as usize as *mut Packets) } }
 fn tune(h: i64) -> &'static mut Tune { unsafe { &mut *(h as usize as *mut Tune) } }
 

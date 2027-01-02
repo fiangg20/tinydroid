@@ -7,6 +7,7 @@
 //! player gets is a promise. And later the contents, a little ahead of what somebody looks at;
 //! until then a picture is a few kilobytes of packed data.
 use crate::ghost;
+use crate::soft::Soft;
 use std::any::Any;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::VecDeque;
@@ -62,6 +63,10 @@ impl Drop for Px {
         if self.live.get() { ALIVE.with(|a| a.set((a.get().0 - 1, a.get().1 - self.n))); }
         if ASIDE.get() || !ghost::give(self.p.get()) { unsafe { drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(self.p.get() as *mut u8, self.n))); } }
     }
+}
+/// Has a sequence parameter set of this H.265 more than eight bits for a sample?
+fn deep(d: &[u8]) -> bool {
+    rusty_h265::nal::split_annex_b(d).into_iter().any(|n| n.len() > 2 && n[0] >> 1 & 63 == 33 && rusty_h265::ps::parse_sps(&rusty_h265::nal::unescape(&n[2..]).data).is_ok_and(|s| s.bit_depth_luma > 8 || s.bit_depth_chroma > 8))
 }
 /// A picture: luma, then the two chroma planes, whole macroblocks. Before `look` there may be nothing in it.
 #[derive(Default)]
@@ -237,16 +242,25 @@ pub struct Core {
     /// pictures in other hands that are not decoded yet; nobody brings more input
     owed: usize, closed: bool,
 }
-pub struct Decoder { c: Rc<RefCell<Core>> }
+pub struct Decoder { c: Rc<RefCell<Core>>, /* a decoder of another kind does the work instead (soft.rs) */ soft: Option<Soft>, h265: bool }
 
 impl Drop for Decoder { fn drop(&mut self) { self.close(); } }
 impl Decoder {
     /// H.264
     pub fn new() -> Decoder { Decoder::with(crate::h264::reader()) }
     /// H.265
-    pub fn hevc() -> Decoder { Decoder::with(crate::h265::reader()) }
+    pub fn hevc() -> Decoder { let mut d = Decoder::with(crate::h265::reader()); d.h265 = true; d }
+    pub fn vp9() -> Decoder { Decoder::other(Soft::vp9()) }
+    /// None: there is no decoder for AV1 in this build
+    pub fn av1() -> Option<Decoder> {
+        #[cfg(not(target_arch = "wasm32"))]
+        return Some(Decoder::other(Soft::av1()?));
+        #[cfg(target_arch = "wasm32")]
+        None
+    }
+    fn other(s: Soft) -> Decoder { let mut d = Decoder::new(); d.soft = Some(s); d }
     fn with(r: Box<dyn Reader>) -> Decoder {
-        Decoder { c: Rc::new_cyclic(|w| {
+        Decoder { soft: None, h265: false, c: Rc::new_cyclic(|w| {
             let mut plan = r.fresh(true);
             plan.told().job = Job::Plan;
             plan.told().core = w.clone();
@@ -256,6 +270,9 @@ impl Decoder {
     fn close(&mut self) { let mut c = self.c.borrow_mut(); c.closed = true; c.plan = c.plan.fresh(false); c.rest(); }
     /// One access unit with start codes. Parameter sets alone are fine too.
     pub fn push(&mut self, d: &[u8], pts: i64) {
+        // ours knows H.265 with eight bits: a stream that says it has more goes to the other one, from its parameters on
+        if self.h265 && self.soft.is_none() && deep(d) { self.soft = Some(Soft::h265()); }
+        if let Some(s) = &mut self.soft { return s.push(d, pts); }
         let mut at = vec![];
         let mut i = 0;
         while i + 3 <= d.len() { if d[i + 2] > 1 { i += 3; } else if d[i] == 0 && d[i + 1] == 0 && d[i + 2] == 1 { at.push(i + 3); i += 3; } else { i += 1; } }
@@ -272,18 +289,23 @@ impl Decoder {
         c.order();
     }
     /// Size of the pictures to come: whole, and the part to show.
-    pub fn size(&self) -> Option<(usize, usize, [usize; 4])> { self.c.borrow().plan.size() }
+    pub fn size(&self) -> Option<(usize, usize, [usize; 4])> { match &self.soft { Some(s) => s.size(), None => self.c.borrow().plan.size() } }
     /// The next picture in the order of display, or the promise of it
     pub fn frame(&mut self) -> Option<Rc<Shot>> {
-        let f = self.c.borrow_mut().plan.told().out.pop_front()?;
+        let f = match &mut self.soft { Some(s) => s.out.pop_front(), None => self.c.borrow_mut().plan.told().out.pop_front() }?;
         Some(f.shot())
     }
     /// Units that could not be decoded
-    pub fn bad(&self) -> u32 { self.c.borrow().real.heard().bad }
+    pub fn bad(&self) -> u32 { match &self.soft { Some(s) => s.bad, None => self.c.borrow().real.heard().bad } }
     /// Forget everything but the parameter sets (a jump in the stream). Pictures in other hands stay what they are.
-    pub fn flush(&mut self) { let n = Decoder::with(self.c.borrow().plan.fresh(true)); *self = n; }
+    pub fn flush(&mut self) {
+        if let Some(s) = &mut self.soft { return s.flush(); }
+        let mut n = Decoder::with(self.c.borrow().plan.fresh(true));
+        n.h265 = self.h265;
+        *self = n;
+    }
     /// No more input: show what is left.
-    pub fn drain(&mut self) { let mut c = self.c.borrow_mut(); c.plan.finish(); c.plan.told().show(0); c.order(); }
+    pub fn drain(&mut self) { if let Some(s) = &mut self.soft { return s.drain(); } let mut c = self.c.borrow_mut(); c.plan.finish(); c.plan.told().show(0); c.order(); }
     /// Is there something that `work` should do now?
     pub fn due(&self) -> bool { self.c.borrow().next(None) }
     /// Decode up to `n` macroblocks of what is due. True when that is done.

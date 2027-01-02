@@ -58,6 +58,8 @@ public final class Player implements Runnable {
     static native byte[] config(long m, int track);
     /** Which decoder a video needs, 0: H.264, 1: H.265; its parameter sets with start codes */
     static native int sort(long m, int track);
+    /** The kinds of pictures that `sort` tells apart */
+    static final String[] MIMES = { "video/avc", "video/hevc", "video/x-vnd.on2.vp9", "video/av01" };
     static native byte[] sets(long m, int track);
     private static native int rate(long s);
     private static native int channels(long s);
@@ -218,8 +220,8 @@ public final class Player implements Runnable {
     private volatile long dur = -1;
     private volatile int width, height;
     // of the thread
-    /** Is the picture HEVC? For whoever asks when all of this may be gone already */
-    private volatile boolean hevc;
+    /** Which kind of picture it is, for whoever asks when all of this may be gone already */
+    private volatile int pictures;
     private long m, dec, aac, tune, len;
     private int[] v, a;
     private int vi, ai, frames, rate, ch, off, left;
@@ -340,8 +342,10 @@ public final class Player implements Runnable {
         v = track(m, true); a = track(m, false);
         if (v != null && v[5] == 0) android.util.Log.w("MediaPlayer", "no decoder for " + codec(m, v[0]));
         if (a != null && a[5] != 0) aac = sound(m, a[0]);
-        if (v != null && v[5] != 0) { int k = sort(m, v[0]); hevc = k == 1; dec = Codec.open(k); configure(dec, m, v[0]); }
+        if (v != null && v[5] != 0) { pictures = sort(m, v[0]); dec = Codec.open(pictures); configure(dec, m, v[0]); }
         if (dec == 0 && aac == 0) throw new Unsupported("no decoder for these tracks");
+        // AAC of the high efficiency kinds may say only in its packets how many samples and ears it really has
+        if (aac != 0 && a[1] > 0) { sample(m, a[0], 0, q); if (q[1] > 0 && q[1] <= buf.length && src.read(q[0], buf, (int) q[1])) { decode(aac, buf, (int) q[1], new short[16384]); resetSound(aac); } }
         if (aac != 0) { rate = rate(aac); ch = channels(aac); pcm = new short[8192 * ch]; }
         dur = duration(m);
         if (v != null) { boolean turn = v[4] % 180 != 0; width = turn ? v[3] : v[2]; height = turn ? v[2] : v[3]; post(E_SIZE, width, height); } else post(E_SIZE, 0, 0);
@@ -660,7 +664,7 @@ public final class Player implements Runnable {
         if (ask.readInt() == 1 && answer != null) { // which tracks are there?
             int[][] t = { x.v, x.a };
             answer.writeInt((t[0] != null ? 1 : 0) + (t[1] != null ? 1 : 0));
-            for (int i = 0; i < 2; i++) if (t[i] != null) { answer.writeInt(1); answer.writeInt(i + 1); answer.writeString(i > 0 ? "audio/mp4a-latm" : x.hevc ? "video/hevc" : "video/avc"); answer.writeString("und"); }
+            for (int i = 0; i < 2; i++) if (t[i] != null) { answer.writeInt(1); answer.writeInt(i + 1); answer.writeString(i > 0 ? "audio/mp4a-latm" : MIMES[x.pictures]); answer.writeString("und"); }
             answer.setDataPosition(0);
         }
         return 0;
